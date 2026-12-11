@@ -61,6 +61,9 @@ class WebUI:
     async def state(self, request):
         return web.json_response(self.service.snapshot())
 
+    async def activity(self, request):
+        return web.json_response(self.service.activity.lines(), headers={"Cache-Control": "no-store"})
+
     async def history(self, request):
         try:
             minutes = max(1, min(int(request.query.get("minutes", 30)), 7 * 24 * 60))
@@ -204,6 +207,7 @@ class WebUI:
         app = web.Application(middlewares=[self.guard])
         app.router.add_get("/", self.index)
         app.router.add_get("/api/state", self.state)
+        app.router.add_get("/api/activity", self.activity)
         app.router.add_get("/api/history", self.history)
         app.router.add_get("/api/sessions", self.sessions)
         app.router.add_get("/api/settings", self.get_settings)

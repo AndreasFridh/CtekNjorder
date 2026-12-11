@@ -283,6 +283,11 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
 <section id="tab-set" class="hide">
   <div id="set-banner" role="status" aria-live="polite"></div>
   <div class="card">
+    <h2>Live charger log</h2>
+    <p class="muted" id="activity-status">Loading recent activity…</p>
+    <pre id="charger-activity" style="max-height:18rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+  </div>
+  <div class="card">
     <div style="display:flex;align-items:center;margin-bottom:14px">
       <h2 style="margin:0">Configuration</h2>
       <button class="togg" id="adv-toggle" style="margin-left:auto">Show advanced</button>
@@ -338,6 +343,7 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   $('#tab-sessions').classList.toggle('hide', t.dataset.tab !== 'sessions');
   $('#tab-set').classList.toggle('hide', t.dataset.tab !== 'set');
   if (t.dataset.tab === 'set' && !SPECS.length) loadSettings();
+  if (t.dataset.tab === 'set') tickActivity();
   if (t.dataset.tab === 'sessions') loadSessions();
 });
 
@@ -1018,6 +1024,28 @@ function renderSessions(data) {
 }
 
 /* ---------- polling ---------- */
+let activityPending = false;
+async function tickActivity() {
+  if (activityPending || document.hidden || $('#tab-set').classList.contains('hide')) return;
+  activityPending = true;
+  try {
+    const r = await fetch('./api/activity');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const lines = await r.json();
+    const box = $('#charger-activity');
+    const follow = box.scrollHeight - box.clientHeight - box.scrollTop < 4;
+    const text = lines.join('\n');
+    if (box.textContent !== text) {
+      box.textContent = text;
+      if (follow) box.scrollTop = box.scrollHeight;
+    }
+    $('#activity-status').textContent = lines.length ? 'Live · timestamps in UTC · newest at the bottom' : 'Waiting for charger activity…';
+  } catch (e) {
+    $('#activity-status').textContent = `Log unavailable (${e.message}); retrying…`;
+  } finally {
+    activityPending = false;
+  }
+}
 let missed = 0;
 async function tick() {
   try {
@@ -1043,6 +1071,7 @@ async function tickHistory() {
 tick(); tickHistory();
 setInterval(tick, 1000);
 setInterval(tickHistory, 5000);
+setInterval(tickActivity, 2000);
 setInterval(() => {
   if (!$('#tab-sessions').classList.contains('hide')) loadSessions();
 }, 30000);

@@ -337,6 +337,12 @@ rather than charge slower, so the add-on commands 0 and pauses.
 
 ## Troubleshooting
 
+Open **Settings → Live charger log** to investigate an unexpected wake-up. Compare
+the UTC timestamps of the observed foreign setpoint, any request to reassert
+0 A, and the charger's state and draw. The panel refreshes every two seconds
+without debug logging. It keeps the last 200 events in memory, even with the
+panel closed; restarting the add-on clears them.
+
 **`Configuration error: current_entities must list exactly 3 entity_ids`**
 You have fewer or more than three. Blank entries are stripped, so remove any
 empty rows.

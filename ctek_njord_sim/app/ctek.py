@@ -18,6 +18,7 @@ from collections import deque
 import paho.mqtt.client as mqtt
 
 from . import protocol
+from .activity import ChargingActivity
 from .protocol import Topics
 
 _LOG = logging.getLogger(__name__)
@@ -102,6 +103,7 @@ class CtekClient:
         dry_run: bool = True,
         meter_interval: float = 10.0,
         name: str = "",
+        activity: ChargingActivity | None = None,
     ):
         self.host = host
         self.port = port
@@ -109,6 +111,7 @@ class CtekClient:
         # identity - the serial is not known until we have connected.
         self.id = f"{host}:{port}"
         self.name = name or self.id
+        self.activity = activity if activity is not None else ChargingActivity()
         self.meter_interval = meter_interval
         self.charger_serial = charger_serial
         # Impersonating a plausible adapter serial keeps the charger's own logs
@@ -325,6 +328,7 @@ class CtekClient:
         """The one message that actually steers the charger."""
         if self.topics is None:
             return
+        self.activity.add(self.name, f"{'Dry run: would request' if self.dry_run else 'Requesting'} {amps} A")
         if not self.dry_run:
             with self.state._lock:
                 self.state.foreign.sent(time.time(), amps)
@@ -348,6 +352,7 @@ class CtekClient:
             foreign = self.state.foreign.seen(now, value)
         if not foreign:
             return
+        self.activity.add(self.name, f"Observed foreign setpoint: {value} A")
         if self._sent_value is None:
             after = "before we have sent anything"
         else:
@@ -366,6 +371,7 @@ class CtekClient:
 
         if protocol.should_reassert(self._sent_value, value, now - self._reasserted_at):
             self._reasserted_at = now
+            self.activity.add(self.name, f"Reasserting {self._sent_value} A over foreign {value} A")
             with self.state._lock:
                 self.state.foreign.sent(now, self._sent_value)
             self._publish(self.topics.control_current,

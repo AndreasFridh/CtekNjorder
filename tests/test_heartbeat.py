@@ -34,6 +34,22 @@ def test_an_idle_pause_is_never_repeated():
         assert not resend_needed(0, drawn, since_sent=60.0, heartbeat=True)
 
 
+def test_activity_distinguishes_pause_echo_from_foreign_override(monkeypatch):
+    from app.ctek import CtekClient
+    from app.protocol import Topics
+
+    client = CtekClient("localhost", name="Garage", dry_run=False)
+    client.topics = Topics("TEST0001", "TEST0002")
+    monkeypatch.setattr(client, "_publish", lambda *args: None)
+    client.publish_setpoint(0)
+    client._heard_command(0)  # our broker echo, not a second request
+    client._heard_command(16)
+    assert [line.split("Garage: ")[1] for line in client.activity.lines()] == [
+        "Requesting 0 A", "Observed foreign setpoint: 16 A",
+        "Reasserting 0 A over foreign 16 A",
+    ]
+
+
 def test_a_pause_the_car_charges_through_is_sent_again():
     assert resend_needed(0, PAUSE_BREACH, since_sent=PAUSE_RESEND_EVERY,
                          heartbeat=False), "must not wait for the heartbeat"

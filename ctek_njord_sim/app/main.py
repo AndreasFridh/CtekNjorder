@@ -34,6 +34,7 @@ import sys
 import time
 import unicodedata
 
+from .activity import ChargingActivity
 from .allocator import (
     ChargerDemand, DemandTracker, allocate, apply_dwell,
 )
@@ -92,6 +93,7 @@ class Service:
                            opts.charge_enable_entity, opts.price_entity) if e]
         )
 
+        self.activity = ChargingActivity()
         self.clients: list[CtekClient] = [
             CtekClient(
                 host=c["host"],
@@ -103,6 +105,7 @@ class Service:
                 dry_run=opts.dry_run,
                 meter_interval=opts.meter_interval,
                 name=c["name"],
+                activity=self.activity,
             )
             for c in opts.active_chargers()
         ]
@@ -387,6 +390,8 @@ class Service:
                 )
             if not permitted:
                 allocation.reason = "charging not allowed due to high price"
+            if permitted != self.permitted:
+                self.activity.add("Charge-enable gate", "Charging permitted" if permitted else "Blocked: 0 A")
             self.permitted = permitted
             settled = apply_dwell(
                 now, allocation.per_charger, self.allocation,
@@ -421,6 +426,7 @@ class Service:
                 if not changed_here and not resend_needed(sp, drawn, since, heartbeat):
                     continue
                 if not changed_here and sp == 0:
+                    self.activity.add(client.name, f"Drawing {drawn:.1f} A during pause; requesting 0 A again")
                     _LOG.warning("[%s] car drawing %.1fA through a 0A pause - "
                                  "sending 0 again", client.name, drawn)
                 client.publish_setpoint(sp)
@@ -492,6 +498,8 @@ class Service:
                     drawn > self.demand.DRAWING_THRESHOLD)
             if seen != self._reported.get(client.id):
                 self._reported[client.id] = seen
+                self.activity.add(client.name, f"State={st['state']}, reported limit={st['max_allowed_current']} A, "
+                                  f"drawing {drawn:.1f} A; allocated {self.allocation.get(client.id, 0)} A")
                 _LOG.info(
                     "[%s] charger reports State=%s MaxAllowedCurrent=%s, "
                     "car drawing %.1fA (we command %sA)",

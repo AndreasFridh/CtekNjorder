@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.0
+
+- Settings now shows a live charger log: charge-enable changes, current requests,
+  foreign setpoints, pause retries, and reported charger state and draw.
+
 ## 0.21.1
 
 - **A blocked charger now stays quiet instead of cycling.** While charging was
