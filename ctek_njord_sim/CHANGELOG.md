@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.22.1
+
+- Documented a field observation of a price block with no repeated pause
+  requests from the add-on. No change to charging behavior.
+
 ## 0.22.0
 
 - Settings now shows a live charger log: charge-enable changes, current requests,

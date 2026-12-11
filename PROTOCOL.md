@@ -112,7 +112,12 @@ Power in **kW** — note the charger's own `info.power` is in **W**.
 > **Still cycling while charging is blocked (reported 0.21.0).** Every
 > override is itself a `0`, and each `0` restarts the pause. Since 0.21.1 a
 > blocked charger is fed an overloaded meter reading (100 A per phase) so its
-> own balancing answers `0` too. Untested on hardware.
+> own balancing is expected to answer `0` too. In a field log from 2026-12-11,
+> the add-on requested `0` once. For the next ~25 minutes it observed only
+> foreign `0` setpoints, about 15 s apart, with no reassertions or logged
+> state changes. The initial report showed a 16 A limit but 0.0 A draw.
+> This is consistent with a stable pause; the log does not identify the
+> foreign publisher or record every instantaneous current sample.
 
 **`ctek/ng-v2/controller/{CB}/1/current`** — every **12–15 s** ← **the control channel**
 ```
