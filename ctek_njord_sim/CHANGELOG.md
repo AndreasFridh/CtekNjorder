@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.21.1
+
+- **A blocked charger now stays quiet instead of cycling.** While charging was
+  not allowed, the charger answered each 10 s meter reading with its own
+  setpoint (6 or 16 A); we countered with 0, and every 0 restarted its pause
+  (State 3, 4, then 2 with the car waking) - the car starting and stopping
+  every ten seconds. While charging is blocked the charger is now fed a meter
+  reading that looks overloaded, so its own balancing also answers 0 and there
+  is nothing to fight. Overstating load can only reduce current; real readings
+  resume the moment charging is allowed. Unconfirmed on hardware: if the
+  cycling persists, send the `debug` log.
+
 ## 0.21.0
 
 - **Charging power and energy in Home Assistant.** For each charger, named

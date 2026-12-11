@@ -173,6 +173,25 @@ def resend_needed(setpoint: int, drawn: float, since_sent: float,
     return drawn >= PAUSE_BREACH and since_sent >= PAUSE_RESEND_EVERY
 
 
+# Per-phase current reported to the charger while charging is blocked.
+HOLD_METER_CURRENT = 100.0
+
+
+def meter_for_hold(current: list[float]) -> list[float]:
+    """
+    The meter reading to feed a charger that must sit at 0 A.
+
+    The charger runs its own load balancing on our meterdata and answers every
+    reading with its own setpoint, which we then override with 0 - and every 0
+    makes it restart its pause (State 3, 4, then 2 with the car waking). So a
+    blocked charger kept cycling every 10 s. A house that looks overloaded
+    makes the charger's own balancing agree with us: it answers 0, and there
+    is nothing to override. Overstating load can only reduce current, so this
+    is the safe direction; real readings resume the moment charging is allowed.
+    """
+    return [max(c, HOLD_METER_CURRENT) for c in current]
+
+
 # Least time between two re-assertions of our setpoint over a foreign one, so
 # two controllers doing the same thing cannot flood the broker.
 REASSERT_EVERY = 2.0

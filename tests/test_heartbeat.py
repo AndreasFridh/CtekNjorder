@@ -10,8 +10,20 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "ctek_njord_sim"))
 
 from app.protocol import (  # noqa: E402
-    PAUSE_BREACH, PAUSE_RESEND_EVERY, resend_needed,
+    PAUSE_BREACH, PAUSE_RESEND_EVERY, meter_for_hold, resend_needed,
 )
+
+
+def test_a_blocked_charger_is_shown_an_overloaded_house():
+    # The charger answers every meterdata with its own setpoint; a real
+    # reading made it answer 6/16 A, we re-sent 0, and each 0 restarted its
+    # pause. An overloaded reading makes it answer 0 as well.
+    out = meter_for_hold([2.0, 3.0, 1.0])
+    assert all(c >= 100.0 for c in out)
+
+
+def test_the_hold_reading_never_understates_the_house():
+    assert meter_for_hold([150.0, 0.0, 120.0]) == [150.0, 100.0, 120.0]
 
 
 def test_an_idle_pause_is_never_repeated():

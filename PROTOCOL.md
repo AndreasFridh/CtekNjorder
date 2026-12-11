@@ -108,6 +108,11 @@ Power in **kW** — note the charger's own `info.power` is in **W**.
 > immediately re-sends its own setpoint whenever a higher foreign one arrives.
 > **Confirmed in the field (2026-09-24):** with that in place the start-stop
 > cycling stopped. A charger overridden for ~0.1-0.3 s does not act on it.
+>
+> **Still cycling while charging is blocked (reported 0.21.0).** Every
+> override is itself a `0`, and each `0` restarts the pause. Since 0.21.1 a
+> blocked charger is fed an overloaded meter reading (100 A per phase) so its
+> own balancing answers `0` too. Untested on hardware.
 
 **`ctek/ng-v2/controller/{CB}/1/current`** — every **12–15 s** ← **the control channel**
 ```

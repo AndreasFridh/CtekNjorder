@@ -49,7 +49,7 @@ from .hass import HassClient
 from .netmon import LinkMonitor
 from .history import History
 from .optionspec import LIVE_KEYS
-from .protocol import PHASE_ROTATIONS, resend_needed
+from .protocol import PHASE_ROTATIONS, meter_for_hold, resend_needed
 from .regulator import Regulator
 from .sessions import SessionLog
 from .web import WebUI
@@ -435,8 +435,15 @@ class Service:
             if current and (now - self._last_meter) >= opts.meter_interval:
                 voltage = self.house_voltage()
                 p_in, p_out = self.house_power(current, voltage)
+                if not permitted:
+                    # Report an overloaded house so the charger's own
+                    # balancing also says 0 instead of fighting our pause.
+                    current_out = meter_for_hold(current)
+                    p_in = sum(c * v for c, v in zip(current_out, voltage)) / 1000.0
+                else:
+                    current_out = current
                 for client in bound:
-                    client.publish_meter_data(current, voltage, p_in, p_out)
+                    client.publish_meter_data(current_out, voltage, p_in, p_out)
                 self._last_meter = now
 
             price = self.price()
