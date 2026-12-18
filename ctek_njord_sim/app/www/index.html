@@ -391,17 +391,14 @@ function renderBanners(s) {
 function renderPhases(s) {
   const fuse = s.limits.main_fuse, margin = s.limits.safety_margin;
   const house = s.house.current;
-  // Every car at once: the meter sees them together, so the bars must too.
-  const car = [0, 0, 0];
-  (s.chargers || []).forEach(c =>
-    (c.current || []).forEach((v, i) => { if (i < 3) car[i] += v; }));
+  // Use the same sample for both segments, not live draw on a delayed baseline.
   const base = s.decision.baseline && s.decision.baseline.length ? s.decision.baseline : null;
   const scale = Math.max(fuse, ...(house || [0])) * 1.06;
   let out = '';
   for (let i = 0; i < 3; i++) {
-    const c = car[i] || 0;
-    const b = base ? base[i] : (house ? Math.max(0, house[i] - c) : 0);
-    const total = b + c;
+    const total = house ? house[i] : 0;
+    const b = base ? base[i] : total;
+    const c = Math.max(0, total - b);
     const over = total > fuse - margin;
     out += `<div class="phase">
       <div class="lbl"><span>L${i + 1}</span>
@@ -572,11 +569,15 @@ function renderState(s) {
   $('#d-charger').classList.toggle('on', cb > 0 && cb === ct);
   $('#d-charger-t').textContent = ct === 1 ? 'Charger' : `Chargers ${cb}/${ct}`;
   $('#d-hass').classList.toggle('on', s.connected.hass);
-  const sp = s.decision.setpoint;
+  const sp = s.decision.setpoint === null ? null :
+    s.chargers.reduce((sum, c) => sum + (c.bound ? c.allocated : 0), 0);
   $('#setpoint').innerHTML = (sp === null ? '–' : sp) + '<span>A</span>';
   $('#setpoint').style.color = sp === 0 ? 'var(--warn)' : 'inherit';
   $('#reason').textContent =
-    s.decision.reason + (s.decision.allocation ? ' — ' + s.decision.allocation : '');
+    (s.dry_run ? 'Dry run: no commands sent — ' : '') +
+    (s.decision.allocation || s.decision.reason) +
+    (sp > 0 && !s.chargers.some(c => c.bound && c.drawn > 0.5)
+      ? ' — no charging current reported' : '');
   renderBanners(s);
   renderCost(s);
   renderQuick(s);

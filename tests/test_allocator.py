@@ -473,8 +473,8 @@ def test_a_one_amp_nudge_waits_but_a_real_drop_does_not():
     held = apply_dwell(105.0, {"a": 10}, prev, dict(changed), 20.0)
     assert held["a"] == 9, "a single amp is not worth the ramp"
 
-    held = apply_dwell(105.0, {"a": 8}, prev, dict(changed), 20.0)
-    assert held["a"] == 9, "nor is a single amp downward"
+    reduced = apply_dwell(105.0, {"a": 8}, prev, dict(changed), 20.0)
+    assert reduced["a"] == 8, "even a one-amp cut must not wait"
 
     urgent = apply_dwell(105.0, {"a": 7}, prev, dict(changed), 20.0)
     assert urgent["a"] == 7, "a real reduction must not wait"

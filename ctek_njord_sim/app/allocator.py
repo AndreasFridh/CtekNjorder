@@ -314,9 +314,8 @@ def apply_dwell(
     the headroom moves, and the split comes out slightly different. With two
     cars that feedback sustains itself and the setpoints never stop twitching.
 
-    A one-amp adjustment therefore waits out `dwell`. One amp is roughly 0.2 kW
-    and nothing is at risk meanwhile, whereas an allowance that jitters every
-    few seconds is a genuine annoyance.
+    Only increases wait out `dwell`. Even a one-amp reduction may be needed
+    to keep a phase under its limit.
 
     **Stopping is always immediate. Restarting never is.** That asymmetry is the
     important part. Cars do not treat a charging session as free: several
@@ -349,8 +348,7 @@ def apply_dwell(
             out[cid] = want
             continue
 
-        urgent = want <= prev - 2
-        if not urgent and want != prev and (now - changed_at.get(cid, -1e9)) < dwell:
+        if want > prev and (now - changed_at.get(cid, -1e9)) < dwell:
             want = prev
         if want != prev:
             changed_at[cid] = now

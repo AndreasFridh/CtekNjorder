@@ -213,6 +213,19 @@ class Service:
                 out[meter_phase] += current[station_phase]
         return out
 
+    def _meter_samples(self) -> list[float]:
+        """Estimated acquisition times, independent of the reporting cadence."""
+        lag = max(Regulator.LAG_FLOOR, self.opts.meter_lag)
+        return [self.hass.updated_at.get(e, 0.0) - lag for e in self.opts.current_entities]
+
+    def _meter_draw(self, client: CtekClient, state: dict, samples: list[float]) -> list[float]:
+        draw = []
+        for phase, stamp in enumerate(samples):
+            raw = client.state.current_at(stamp)
+            mapped = self._to_meter_phases(raw, state["phase_rotation"])
+            draw.append(mapped[phase])
+        return car_draw_for_baseline(draw, state["age"], self.opts.stale_timeout)
+
     def _phases_of(self, state: dict) -> tuple[int, ...]:
         """Which meter phases this charger's car actually loads."""
         rot = PHASE_ROTATIONS.get(state.get("phase_rotation") or "RST", (0, 1, 2))
@@ -249,17 +262,12 @@ class Service:
             self.last_house = current
             age = self.hass.feed_age(opts.current_entities)
             house_ts = self.hass.reading_ts(opts.current_entities)
-
+            samples = self._meter_samples()
             states = {c.id: c.state.snapshot() for c in bound}
 
-            # Every car is in the meter reading, so every car has to come back
-            # out of it before what remains can be called house load.
             total_car = [0.0, 0.0, 0.0]
             for client in bound:
-                st = states[client.id]
-                raw = client.state.current_at(house_ts) if house_ts else st["current"]
-                aligned = car_draw_for_baseline(raw, st["age"], opts.stale_timeout)
-                mapped = self._to_meter_phases(aligned, st["phase_rotation"])
+                mapped = self._meter_draw(client, states[client.id], samples)
                 for p in range(3):
                     total_car[p] += mapped[p]
 
@@ -281,15 +289,8 @@ class Service:
             limit = opts.main_fuse - opts.safety_margin
             ceiling = float(aggregate_ceiling)
 
-            # The house baseline is no longer derived at all. Subtracting the
-            # cars out of the meter puts what we allow back into what we allow
-            # next, with a gain of one and a delay of one meter period, and that
-            # oscillates however carefully it is gated. The meter reading is the
-            # quantity that has to stay under the fuse, so it is regulated
-            # directly instead - see regulator.py.
-            # Recorded for the cadence estimate only. Whether we may step is a
-            # question of elapsed time, not of the value having moved - see
-            # `Regulator.ready`.
+            # Cadence paces the regulator. Actual report times gate increases
+            # separately, after the budget has been split among chargers.
             if house_ts:
                 self.regulator.note_reading(house_ts)
             settled_since = max(
@@ -298,9 +299,10 @@ class Service:
             )
             ready = self.regulator.ready(now, settled_since, opts.meter_lag)
 
-            if current and ready:
-                allowed = self.regulator.step(
-                    now, current, limit, total_car, ceiling)
+            if current and ready and age <= opts.stale_timeout:
+                allowed = self.regulator.aligned_step(
+                    now, current, limit, total_car, ceiling,
+                    self.balancer.cfg.min_allowed_current)
                 self.last_step_at = wall
                 # The one line that explains any setpoint this thing chooses.
                 _LOG.debug(
@@ -317,7 +319,12 @@ class Service:
                 # a reading taken before the change is what started the cycling.
                 allowed = self.regulator.hold()
 
-            # Kept only so the dashboard can still show what the house is doing.
+            capacity = []
+            if current:
+                # Apply cuts before the raise timer as well as at allocation:
+                # recovering from a short dip must still wait out raise_delay.
+                capacity = [max(0.0, limit - current[p] + total_car[p]) for p in range(3)]
+                allowed = [min(a, b) for a, b in zip(allowed, capacity)]
             self.last_baseline = (
                 [max(0.0, current[p] - total_car[p]) for p in range(3)]
                 if current else None
@@ -361,25 +368,20 @@ class Service:
             permitted = self.charging_permitted()
             cap = float(decision.setpoint)
 
-            # Backstop straight off the meter, with no subtraction in it and so
-            # nothing for the alignment to get wrong. If the reading itself is
-            # over the limit we are over the limit now, whatever the derived
-            # baseline believes, and the shortfall comes off what is allowed.
+            # Even between regulator steps the latest reading can take room
+            # away. Only draw already present in that reading buys room back.
+            room = decision.headroom or [0.0, 0.0, 0.0]
             self.over_fuse = 0.0
             if current:
+                # Fallback decisions supply their own headroom.
+                room = [min(a, b) for a, b in zip(room, capacity)]
                 over = max(current) - limit
                 if over > 0:
                     self.over_fuse = round(over, 1)
-                    # Anchored on what the cars were drawing when the reading
-                    # was taken, not on what they are currently allowed. Taking
-                    # the overshoot off the allowance ratchets: the allowance
-                    # drops, the stale reading still shows the same overshoot,
-                    # and it comes off again - which walked a car with 10 A of
-                    # room down to a pause in two ticks.
-                    cap = min(cap, self.regulator.shed_target(current, limit))
+                    cap = min(cap, min(capacity), sum(self.allocation.values()))
 
             allocation = allocate(
-                decision.headroom or [0.0, 0.0, 0.0],
+                room,
                 demands,
                 strategy=opts.allocation_strategy,
                 total_cap=0.0 if not permitted else cap,
@@ -393,15 +395,39 @@ class Service:
             if permitted != self.permitted:
                 self.activity.add("Charge-enable gate", "Charging permitted" if permitted else "Blocked: 0 A")
             self.permitted = permitted
+            holds = []
+            for client in bound:
+                cid = client.id
+                previous = self.allocation.get(cid, 0)
+                if allocation.per_charger[cid] <= previous:
+                    continue
+                # Compare the wall-clock sample age with elapsed monotonic time.
+                # A cached pre-change reading cannot confirm a new offer.
+                elapsed = now - settled_since
+                phases = self._phases_of(states[cid])
+                if current and (age > 0 or any(
+                    wall - samples[p] > elapsed or
+                    wall - self.hass.updated_at.get(opts.current_entities[p], 0.0) > opts.stale_timeout
+                    for p in phases
+                )):
+                    allocation.per_charger[cid] = previous
+                    holds.append(f"{client.name}: waiting for meter feedback")
             settled = apply_dwell(
                 now, allocation.per_charger, self.allocation,
                 self._alloc_changed_at, ALLOC_DWELL,
                 restart_hold=opts.restart_hold,
                 stopped_at=self._alloc_stopped_at,
             )
-            changed = settled != self.allocation
+            for client in bound:
+                cid = client.id
+                if settled[cid] < allocation.per_charger[cid]:
+                    if settled[cid] == 0:
+                        remaining = opts.restart_hold - (now - self._alloc_stopped_at[cid])
+                        holds.append(f"{client.name}: restart hold ({remaining:.0f}s left)")
+                    else:
+                        holds.append(f"{client.name}: waiting to increase")
             self.allocation = settled
-            self.alloc_reason = allocation.reason
+            self.alloc_reason = "; ".join(holds) or allocation.reason
             # "Charging" for the Home Assistant output means we are giving
             # current to a car that asks for it - not the instantaneous draw,
             # which flickers across the threshold while a car starts up and
@@ -480,7 +506,7 @@ class Service:
                     "house=%s A | cars=%s A | total allowed=%sA | %s | %s",
                     [round(c, 1) for c in current] if current else "n/a",
                     [round(c, 1) for c in total_car],
-                    decision.setpoint, per, allocation.reason,
+                    sum(settled.values()), per, self.alloc_reason,
                 )
 
     def _log_charger_changes(self, bound, states) -> None:
@@ -787,6 +813,18 @@ class Service:
                 })
         return out
 
+    async def meter_report_loop(self) -> None:
+        """Refresh quiet phases without blocking overload detection on REST."""
+        while True:
+            await asyncio.sleep(Regulator.LAG_FLOOR)
+            for eid in self.opts.current_entities:
+                if not self.hass.connected or self.hass.age(eid) < Regulator.LAG_FLOOR:
+                    continue
+                try:
+                    self.hass.confirm_report(eid, await supervisor.get_state(eid))
+                except Exception as exc:  # A failed refresh must not stop the control loop.
+                    _LOG.debug("could not confirm meter report for %s: %s", eid, exc)
+
     async def ha_output_loop(self) -> None:
         """Keep the add-on's own entities in Home Assistant up to date."""
         last: dict[str, str] = {}
@@ -857,6 +895,7 @@ class Service:
         ]
         if supervisor.available():
             tasks.append(asyncio.create_task(self.ha_output_loop()))
+            tasks.append(asyncio.create_task(self.meter_report_loop()))
         try:
             await asyncio.gather(*tasks)
         finally:

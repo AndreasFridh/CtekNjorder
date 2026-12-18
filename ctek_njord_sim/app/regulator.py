@@ -25,10 +25,10 @@ slowed.
 
 The reading is old, though, and two consequences of that are handled here:
 
-* Nothing is decided until a reading has arrived that postdates the last
-  change - see `settling_period`.
-* The reading is weighed against a car draw of matching age - see
-  `draw_window`.
+* `settling_period` paces steps. The service checks actual report times
+  before increasing allocations and can cut between steps.
+* `aligned_step` takes historical draw matched to each meter phase. Only
+  callers with unaligned draw need the extra `draw_window` lookback.
 
 Pure and side-effect free.
 """
@@ -252,6 +252,18 @@ class Regulator:
 
             self.allowed[p] = max(0.0, min(nxt, ceiling))
         return list(self.allowed)
+
+    def aligned_step(self, now: float, meter: list[float], limit: float,
+                     drawn: list[float], ceiling: float, minimum: int) -> list[float]:
+        """Draw already matches each sample. A second lookback would count
+        a starting car as house load and immediately pause it again.
+        """
+        self._draws.clear()
+        self.step(now, meter, limit, drawn, ceiling)
+        for p in range(PHASES):
+            if meter[p] <= limit and self.allowed[p] < minimum <= min(self.spare[p], ceiling):
+                self.allowed[p] = float(minimum)
+        return self.hold()
 
     def hold(self) -> list[float]:
         return list(self.allowed)

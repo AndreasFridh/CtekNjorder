@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.23.0
+
+- Match each phase to charger history at least 10 seconds before its meter
+  report. Wait for post-change feedback before increasing an allocation.
+- Offer the charger minimum when it fits, including at 6.5 A spare, and
+  apply even one-amp cuts without waiting for dwell.
+- Show the final allocation, restart and feedback holds, and distinguish
+  an offer from reported charging current on the dashboard.
+
 ## 0.22.1
 
 - Documented a field observation of a price block with no repeated pause

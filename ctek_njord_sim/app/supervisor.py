@@ -41,6 +41,11 @@ async def _json(method: str, url: str, payload: dict | None = None, timeout: flo
             return body
 
 
+async def get_state(entity_id: str) -> dict:
+    """Read one meter entity, including reports that didn't change its value."""
+    return await _json("GET", f"{SUPERVISOR}/core/api/states/{entity_id}", timeout=5.0)
+
+
 async def get_options() -> dict:
     """The add-on's currently saved options, as the Supervisor holds them."""
     body = await _json("GET", f"{SUPERVISOR}/addons/self/info")

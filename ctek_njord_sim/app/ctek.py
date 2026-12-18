@@ -58,19 +58,14 @@ class ChargerState:
 
     def current_at(self, when: float) -> list[float]:
         """
-        The car's draw as of `when`, not as of now.
-
-        The meter reading we are about to subtract this from was taken in the
-        past, and while the car is ramping its draw moves ~2 A/s. Subtracting
-        the car's present draw from a meter reading that still contains its
-        previous draw skews the computed baseline and makes the setpoint
-        oscillate. Line the two up instead.
+        Never credit a ramp that happened after the estimated meter sample.
+        Before history starts, no part of the reading is known to be EV load.
         """
         with self._lock:
-            if not self.history:
-                return list(self.current)
-            best = min(self.history, key=lambda s: abs(s[0] - when))
-            return list(best[1])
+            for stamp, draw in reversed(self.history):
+                if stamp <= when:
+                    return list(draw)
+        return [0.0, 0.0, 0.0]
 
     def snapshot(self) -> dict:
         with self._lock:

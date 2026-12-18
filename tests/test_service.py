@@ -1,5 +1,5 @@
 """
-The Service's dashboard snapshot.
+The Service's delayed control loop and dashboard snapshot.
 
 `snapshot()` runs on every web UI poll, concurrently with the control loop, so
 it must be a pure read: anything it mutates races the loop that actually
@@ -20,6 +20,76 @@ def service(tmp_path, monkeypatch):
     opts.chargers = [{"name": "Garage", "host": "127.0.0.1", "port": 1883,
                       "serial": "", "enabled": True}]
     return Service(opts)
+
+
+def test_meter_draw_uses_each_rotated_phase_before_the_lag_cutoff(tmp_path, monkeypatch):
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.updated_at.update(a=110, b=120, c=90)
+    client = svc.clients[0]
+    client.state.history.extend([(100, [1, 2, 3]), (101, [4, 5, 6]), (111, [7, 8, 9])])
+    state = {"phase_rotation": "STR", "age": 0}
+    for lag in (0, 5, 10):
+        svc.opts.meter_lag = lag
+        assert svc._meter_draw(client, state, svc._meter_samples()) == [3, 4, 0]
+    svc.opts.meter_lag = 20
+    assert svc._meter_draw(client, state, svc._meter_samples()) == [0, 1, 0]
+
+
+def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from app import main
+
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.connected = True
+    client = svc.clients[0]
+    client.connected.set()
+    client.topics = object()
+    sent = []
+    client.publish_setpoint = sent.append
+    client.publish_meter_data = lambda *args: None
+    clock = [1000.0]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+    client.state.updated_at = time.time()
+    observed = []
+
+    class Done(Exception):
+        pass
+
+    async def tick(_):
+        if sent:
+            observed.append((svc.allocation[client.id], svc.alloc_reason))
+        t = int(clock[0] - 1000)
+        if t > 150:
+            raise Done
+        clock[0] += 1
+        draw = svc.allocation[client.id]
+        client.state.current = [draw] * 3
+        client.state.history.append((clock[0], client.state.current))
+        delayed = client.state.current_at(clock[0] - 10)[0]
+        for eid, load in zip(svc.opts.current_entities, [7.4, 10.1 if t == 25 else 9.5, 7.9]):
+            svc.hass.values[eid] = load + delayed
+            svc.hass.raw[eid] = str(load + delayed)
+            if eid != "b" or not 80 <= t < 120:
+                svc.hass.updated_at[eid] = clock[0]
+
+    loop = SimpleNamespace(time=lambda: clock[0])
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
+    try:
+        asyncio.run(svc.control_loop())
+    except Done:
+        pass
+    assert all(a == 6 for a, _ in observed[:25])
+    assert all(a == 0 for a, _ in observed[25:115])
+    assert 'restart hold' in observed[100][1]
+    assert all(a == 0 and 'meter feedback' in reason for a, reason in observed[115:120])
+    assert all(a == 6 for a, _ in observed[120:])
+    assert set(sent) == {0, 6}
 
 
 def test_a_snapshot_before_the_first_control_step_does_not_fail(tmp_path, monkeypatch):

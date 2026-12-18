@@ -11,6 +11,7 @@ when it matters most.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import logging
 import os
 import time
@@ -103,13 +104,35 @@ class HassClient:
 
     def reading_ts(self, entity_ids: list[str]) -> float | None:
         """
-        When the current set of readings was taken.
-
-        The oldest of the three, so we line the charger's draw up against the
-        stalest phase rather than flattering ourselves with the freshest.
+        Oldest report in the set, for estimating the cadence of complete sets.
+        Draw alignment uses each phase's own timestamp instead.
         """
         stamps = [self.updated_at[e] for e in entity_ids if e in self.updated_at]
         return min(stamps) if stamps else None
+
+    @staticmethod
+    def _report_time(state: dict) -> float | None:
+        try:
+            stamp = datetime.fromisoformat(state["last_reported"]).timestamp()
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            return None
+        return min(stamp, time.time())
+
+    def confirm_report(self, entity_id: str, state: dict) -> None:
+        """A delayed REST reply must never overwrite a newer WebSocket value."""
+        if entity_id not in self.values or state.get("state") != self.raw.get(entity_id):
+            return
+        stamp = self._report_time(state)
+        if stamp is not None and stamp > self.updated_at[entity_id]:
+            self.updated_at[entity_id] = stamp
+
+    def _record_state(self, eid: str, state: dict) -> None:
+        if eid not in self.entity_ids:
+            return
+        self._record(eid, state.get("state"))
+        stamp = self._report_time(state)
+        if stamp is not None:
+            self.updated_at[eid] = stamp
 
     def _next_id(self) -> int:
         self._msg_id += 1
@@ -182,7 +205,7 @@ class HassClient:
                     if mtype == "result" and msg.get("id") == states_id:
                         for st in msg.get("result") or []:
                             eid = st.get("entity_id")
-                            self._record(eid, st.get("state"))
+                            self._record_state(eid, st)
                             unit = (st.get("attributes") or {}).get("unit_of_measurement")
                             if eid in self.entity_ids and unit:
                                 self.units[eid] = str(unit)
@@ -198,7 +221,7 @@ class HassClient:
                         data = (msg.get("event") or {}).get("data") or {}
                         new = data.get("new_state")
                         if new:
-                            self._record(data.get("entity_id"), new.get("state"))
+                            self._record_state(data.get("entity_id"), new)
         if self.connected:
             self.disconnected_since = time.time()
         self.connected = False

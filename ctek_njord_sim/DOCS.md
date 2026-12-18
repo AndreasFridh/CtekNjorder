@@ -268,18 +268,14 @@ rather than charge slower, so the add-on commands 0 and pauses.
 
 - **Cold start.** Opens at 6 A and only raises once it has valid readings,
   matching what the real adapter does.
-- **Sheds fast, restores slowly.** Overload throttles within a second. Raising
-  waits `raise_delay` so the setpoint cannot oscillate.
-- **Waits for the meter, and works out for itself how long that is.** A
-  reading that predates the last change describes a house that no longer
-  exists, so no correction is made until a full reporting period has passed
-  since then, and since the last correction. That period is measured from how
-  often readings arrive, and shown on the dashboard as **Meter rate**; nothing
-  needs configuring. It is a matter of elapsed time, not of the reading having
-  changed — Home Assistant sends nothing when a value repeats, and a quiet
-  house must not stop the allowance rising. A ten-second
-  floor applies, because arrivals only set a lower bound — a meter can publish
-  every two seconds and still describe the house ten seconds ago.
+- **Sheds fast, restores slowly.** The controller checks for cuts every second,
+  even during a hold. It cannot see a load change until the meter reports it.
+  Raising still waits `raise_delay`; restarting also respects `restart_hold`.
+- **Waits for feedback.** Before increasing an existing allocation, each phase
+  the car uses must have a report estimated to cover the last allocation change.
+  For unchanged values the add-on checks Home Assistant's `last_reported` in
+  the background. Without confirmation an increase can remain on hold.
+  **Meter rate** measures report spacing, not the age of the reading.
 - **Ignores its own wake.** For a few seconds after each change the car is
   still ramping and the meter still reports its previous draw. The add-on
   holds instead of throttling against that transient. Pausing is exempt, so a
@@ -289,11 +285,12 @@ rather than charge slower, so the add-on commands 0 and pauses.
   is left under the limit — so a car taking every amp offered still lands at or
   below the fuse. A quiet house therefore offers the charger's full rating, not
   a cautious fraction of it.
-- **Compares like with like.** The car draw inside a reading is as old as the
-  reading. Each direction therefore uses the end of the recent draw range that
-  cannot cost anything: the lowest when granting, so current is never handed
-  out against amps the meter has not seen, and the highest when cutting, so a
-  car is not charged twice for a reduction it has already made.
+- **Compares like with like.** For each phase, look up the last charger sample
+  at or before the report time minus `max(10, meter_lag)` seconds. Missing
+  history gets no EV credit. The phase bars use this same estimate. **Total
+  allowed** is the final allocation after holds, not proof of charging. Check
+  the charger card for live draw. With a 16 A limit and 9.5 A of non-EV load,
+  6.5 A is available: a 6 A minimum fits, but 7 A does not.
 - **Never offers room that is not there.** A paused car is absent from the
   reading, so the reading sits under the limit however loaded the house is.
   What may be offered is capped by the room actually available, not just by the
@@ -323,7 +320,7 @@ rather than charge slower, so the add-on commands 0 and pauses.
 | `fallback_current` | `6` | Commanded when flying blind. |
 | `raise_delay` | `30` | Seconds of sustained headroom before raising. |
 | `settle_window` | `10` | Seconds after a change when the reading is untrusted. |
-| `meter_lag` | `0` | Floor on the meter's measured reporting rate. `0` measures it. |
+| `meter_lag` | `0` | Estimated measurement delay in seconds. Values 0–10 use 10 s; increase for slower feeds. |
 | `restart_hold` | `90` | Seconds a paused car must wait before restarting. |
 | `settle_tolerance` | `1.5` | Amps of command-vs-actual mismatch counted as "still ramping". |
 | `control_interval` | `15` | Setpoint heartbeat, seconds. |
@@ -365,9 +362,8 @@ and that the charger is powered and on the same network.
 
 **Charging keeps starting and stopping**
 Check **Meter rate** on the dashboard first. The add-on paces itself to that
-figure automatically, so this should not need tuning — but if it reads far
-lower than your meter really reports, its readings are arriving irregularly
-and you can put a floor under it with **Meter lag floor**. **Restart hold**
+figure automatically. If readings describe loads more than ten seconds in
+the past, set **Meter lag floor** to the expected delay. **Restart hold**
 separately limits how often a car may be started again after a pause; cars
 fault after several quick cycles.
 

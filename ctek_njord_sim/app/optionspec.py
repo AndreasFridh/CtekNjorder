@@ -133,10 +133,9 @@ SPECS: tuple[Spec, ...] = (
               "deliberately slow."),
     Spec("meter_lag", "Meter lag floor", "float", "Behaviour",
          min=0, max=60, step=1, unit="s", advanced=True,
-         help="Leave at 0 and the meter's reporting rate is measured "
-              "automatically, which is what almost everyone should do. A "
-              "non-zero value is a floor on that measurement, for a meter "
-              "whose readings arrive at an irregular rate."),
+         help="How old a meter reading is when it arrives. Values from 0 to 10 "
+              "use 10 seconds. Set higher for a slower feed. The reporting "
+              "interval is measured separately."),
     Spec("ping_interval", "Link check interval", "int", "Behaviour",
          min=5, max=600, unit="s", advanced=True,
          help="How often to measure the connection to each charger. A TCP "
