@@ -555,14 +555,23 @@ function renderQuick(s) {
        capped at <b>${s.limits.ceiling} A</b>.`;
 }
 
+async function saveSettings(values) {
+  const response = await fetch('./api/settings', {
+    method: 'POST', headers: POST_HEADERS,
+    body: JSON.stringify({ values }),
+  });
+  const type = response.headers.get('Content-Type') || '';
+  if (!type.includes('application/json')) throw new Error(`Settings API returned HTTP ${response.status}`);
+  const result = await response.json();
+  if (!response.ok && result.ok !== false) throw new Error(`Settings API returned HTTP ${response.status}`);
+  return result;
+}
+
 async function saveQuick(key, el) {
   const msg = $('#qmsg');
   msg.className = 'qmsg'; msg.textContent = 'Applying…';
   try {
-    const r = await fetch('./api/settings', {
-      method: 'POST', headers: POST_HEADERS,
-      body: JSON.stringify({ values: { [key]: el.value } }),
-    }).then(x => x.json());
+    const r = await saveSettings({ [key]: el.value });
     if (!r.ok) {
       msg.className = 'qmsg bad'; msg.textContent = r.error;
       if (LAST) el.value = LAST.limits[key];      // put the good value back
@@ -929,10 +938,7 @@ $('#save').onclick = async () => {
   const btn = $('#save'); btn.disabled = true;
   $('#save-msg').textContent = 'Saving…';
   try {
-    const r = await fetch('./api/settings', {
-      method: 'POST', headers: POST_HEADERS,
-      body: JSON.stringify({ values: collect() }),
-    }).then(x => x.json());
+    const r = await saveSettings(collect());
 
     if (!r.ok) {
       $('#set-banner').innerHTML = banner('bad', `<b>Not saved.</b>&nbsp;${esc(r.error)}`);

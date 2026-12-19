@@ -22,6 +22,41 @@ def service(tmp_path, monkeypatch):
     return Service(opts)
 
 
+def test_settings_post_works_without_legacy_fallback_option(tmp_path, monkeypatch):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from app import supervisor
+
+    svc = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(supervisor, "available", lambda: True)
+    saved = []
+
+    async def persist(changes):
+        saved.append(changes)
+
+    monkeypatch.setattr(supervisor, "set_options", persist)
+
+    async def exercise():
+        from app.web import CSRF_HEADER
+
+        async with TestClient(TestServer(svc.web.build())) as client:
+            headers = {CSRF_HEADER: "1"}
+            response = await client.post("/api/settings", headers=headers,
+                                         json={"values": {"safety_margin": 2}})
+            assert response.status == 200
+            assert (await response.json())["persisted"] is True
+            assert svc.opts.safety_margin == 2
+            assert saved == [{"safety_margin": 2.0}]
+
+            response = await client.post("/api/settings", headers=headers,
+                                         json={"values": {"main_fuse": 10}})
+            assert response.status == 400
+            assert "cannot exceed the main fuse" in (await response.json())["error"]
+            assert len(saved) == 1
+
+    asyncio.run(exercise())
+
+
 def test_raw_mqtt_endpoint_is_opt_in_and_restricted(tmp_path, monkeypatch):
     import asyncio
     import json

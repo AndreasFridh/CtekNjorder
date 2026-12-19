@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.2
+
+- Fixed settings saves failing after the obsolete fallback current setting was
+  removed. The dashboard reports HTTP errors instead of trying to parse plain
+  text error responses as JSON.
+
 ## 0.28.1
 
 - Keep unchanged phase values usable when Home Assistant confirms them, without

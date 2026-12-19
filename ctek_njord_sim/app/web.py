@@ -142,11 +142,6 @@ class WebUI:
                 f"Max charge current ({merged['max_charge_current']}A) cannot "
                 f"exceed the main fuse ({merged['main_fuse']}A)"
             )
-        if merged["fallback_current"] > merged["max_charge_current"]:
-            return _json_error(
-                f"Fallback current ({merged['fallback_current']}A) cannot exceed "
-                f"max charge current ({merged['max_charge_current']}A)"
-            )
 
         # Apply what can take effect now, so the fuse and limits respond
         # immediately even while a car is charging.
