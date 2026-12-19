@@ -504,8 +504,10 @@ function renderChargers(s) {
     // OVERRIDE the Max charge setting, so a charger reporting a low fuse
     // rating quietly caps everything - and used to do so invisibly.
     if (c.fuse_rating != null) rows.push(row('Charger rating', c.fuse_rating + ' A'));
-    // Raw, because only 2 (charging) is understood yet - see PROTOCOL.md.
-    if (c.bound && c.state != null) rows.push(row('Charger state', esc(c.state)));
+    if (c.bound && c.state != null) {
+      const meaning = chargerStateLabel(c.state);
+      rows.push(row('Charger state', esc(meaning ? `${meaning} (${c.state})` : c.state)));
+    }
     if (c.min_allowed_current != null)
       rows.push(row('Charger minimum', c.min_allowed_current + ' A'));
 
@@ -1074,6 +1076,9 @@ let mqttPending = false, mqttData = null;
 const mqttExpanded = new Map();
 const mqttState = {2: 'Charging / waking', 3: 'Plugged in: waiting for charger or charging',
   4: 'Plugged in: paused by car', 8: 'Plugged in after a long pause (observed)'};
+function chargerStateLabel(code) {
+  return typeof code === 'number' && Object.hasOwn(mqttState, code) ? mqttState[code] : null;
+}
 function mqttText(tag, text, parent, cls) {
   const el = document.createElement(tag);
   el.textContent = text;
@@ -1103,8 +1108,7 @@ function mqttJson(parent, value, path, label = '', depth = 0) {
 }
 function mqttDecoded(topic, payload) {
   if (!payload || typeof payload !== 'object') return null;
-  const stateLabel = code => typeof code === 'number' && Object.hasOwn(mqttState, code)
-    ? mqttState[code] : 'Unknown meaning';
+  const stateLabel = code => chargerStateLabel(code) || 'Unknown meaning';
   if (topic === 'ctek/ng-v2/debug') {
     const decoded = {};
     if (typeof payload.ids === 'string') decoded['Charger IDs'] = payload.ids.split(',').filter(Boolean);

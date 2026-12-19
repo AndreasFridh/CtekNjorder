@@ -223,8 +223,8 @@ Expanded branches stay open during live updates. **Recent changes** shows
 payload changes newest first. The outlet update and `ctek/ng-v2/debug` show
 observed state labels where available; unidentified status bytes remain raw.
 To investigate physical plug detection, compare `/update` and `/debug` before
-and after unplugging and reconnecting the car. These labels do not drive
-session tracking or charging.
+and after unplugging and reconnecting the car. The Dashboard charger card shows the same state label and raw code under
+**Charger state**. These labels do not drive session tracking or charging.
 
 The read-only monitor reuses the charger?s existing MQTT connection and
 subscribes to `#` and `$SYS/#` on that connection. If the broker denies the

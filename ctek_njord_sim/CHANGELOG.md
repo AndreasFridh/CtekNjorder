@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.27.2
+
+- Dashboard charger cards show the MQTT state description alongside its numeric
+  code, using the same labels as Raw MQTT.
+
 ## 0.27.1
 
 - Updated the MQTT labels for State 3 (plugged in, waiting for the charger or
