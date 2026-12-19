@@ -81,6 +81,16 @@ The maintainer identified these stops as the charger's own legacy balancing.
 Since 0.31.0 the add-on re-sends its allowance over a lower foreign command,
 but only while that allowance is positive and the meter data is valid.
 
+Field capture under 0.31.0 (2026-12-19): with the counter active, the
+remaining stops were the add-on's own. The car ramped to its 7-11 A offer
+within a few seconds; the next Home Assistant report (about 5 s after the
+ramp) already contained it on all three phases, while the 10 s lag
+assumption placed the ramp after the sample. The ramp was counted as house
+load, room fell below 6 A and the add-on paused - every time the car reached
+its allowance. The meter's lag is therefore not fixed at 10 s; it varies
+within a report period. Since 0.31.1 a rise shared by every loaded phase,
+up to what the car drew in that window, may keep an existing offer.
+
 **`ctek/client/{CB}/sma/adapterinfo`** and **`ctek/nga/{CB}/adapterinfo`** — retained
 ```json
 {"serialno": "40000B00Y0000002", "fwVersion": "ngair.1.3.2-0-g388a64c", "vendor": "CTEK"}

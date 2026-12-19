@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.31.1
+
+- Fixed charging stopping exactly when the car reached its allowance. A
+  meter report could already contain the car's ramp while the 10 s lag
+  estimate placed it later, so the car's own draw was counted as house load
+  and the offer dropped to 0 A. A rise shared by all loaded phases, up to what
+  the car drew, is now credited to the car - only to keep an offer, never to
+  raise one, and never when a phase reads over the limit.
+
 ## 0.31.0
 
 - Counter the charger's built-in stop and lower commands with our own

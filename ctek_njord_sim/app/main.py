@@ -117,6 +117,8 @@ class Service:
         self.links = LinkMonitor()
         self.meter_cadence = MeterCadence()
         self._last_meter_report: float | None = None
+        # House load from the last report no car ramp could have touched.
+        self._settled_other: list[float] | None = None
         self._aggregate_ceiling = 0
         self._minimum = 6
         self.web = WebUI(self)
@@ -229,12 +231,38 @@ class Service:
                 # A quiet value is usable, but old charger draw is not credit.
                 draw.append(0.0)
                 continue
-            raw = (client.state.minimum_draw(stamp - lookback, stamp) if lookback
-                   else client.state.current_at(stamp))
+            if lookback < 0:
+                # Anything the car drew between the earliest possible sample
+                # time and the report may already be in the reading.
+                raw = client.state.maximum_draw(stamp + lookback,
+                                                self.hass.updated_at.get(eid, 0.0))
+            elif lookback:
+                raw = client.state.minimum_draw(stamp - lookback, stamp)
+            else:
+                raw = client.state.current_at(stamp)
             mapped = self._to_meter_phases(raw, state["phase_rotation"])
             amps = mapped[phase]
             draw.append(max(0.0, amps) if math.isfinite(amps) else 0.0)
         return car_draw_for_baseline(draw, state["age"], self.opts.stale_timeout)
+
+    @staticmethod
+    def _visible_ramp(current: list[float], possible: list[float],
+                      previous_other: list[float] | None) -> list[float]:
+        """
+        Car draw the meter shows before the lag estimate expects it.
+
+        A reading may arrive sooner after a ramp than the assumed lag. A real
+        ramp lifts every loaded phase together; a house load rises on one. So
+        credit only the rise all loaded phases share, never more than the car
+        could have drawn. One loaded phase cannot tell the two apart.
+        """
+        if previous_other is None:
+            return [0.0] * 3
+        loaded = [p for p in range(3) if possible[p] > 0.5]
+        if len(loaded) < 2:
+            return [0.0] * 3
+        common = min(max(0.0, current[p] - previous_other[p]) for p in loaded)
+        return [min(possible[p], common) if p in loaded else 0.0 for p in range(3)]
 
     def _phases_of(self, state: dict) -> tuple[int, ...]:
         """Which meter phases this charger's car actually loads."""
@@ -295,6 +323,7 @@ class Service:
             limit = opts.main_fuse - opts.safety_margin
             total_car = [0.0] * 3
             certain_car = [0.0] * 3
+            possible_car = [0.0] * 3
             self.last_baseline = None
             room = [0.0] * 3
             if current and problem is None:
@@ -305,7 +334,13 @@ class Service:
                     certain = self._meter_draw(client, states[client.id], samples, wall,
                                                lookback=self.meter_cadence.period)
                     certain_car = [a + b for a, b in zip(certain_car, certain)]
+                    possible = self._meter_draw(client, states[client.id], samples, wall,
+                                                lookback=-self.meter_cadence.period)
+                    possible_car = [a + b for a, b in zip(possible_car, possible)]
                 self.last_baseline = [max(0.0, m - ev) for m, ev in zip(current, total_car)]
+                if all(abs(a - b) < 0.5 for a, b in zip(possible_car, total_car)):
+                    # No car ramp anywhere near this sample: a trustworthy reference.
+                    self._settled_other = list(self.last_baseline)
                 room = [max(0.0, limit - load) for load in self.last_baseline]
                 self.last_step_at = wall
                 _LOG.debug("balance: meter=%s ev=%s other=%s room=%s",
@@ -343,6 +378,17 @@ class Service:
                 room = [min(nominal, previous if meter > limit else max(previous, conservative))
                         for meter, nominal, previous, conservative
                         in zip(current, room, offered, certain_room)]
+                # The meter may already show a ramp the lag estimate places
+                # later; counting that ramp as house load stopped every car
+                # just as it reached its offer. Such credit may keep or lower
+                # an existing offer, never raise it, and never outvote a
+                # reading that is itself over the limit.
+                credit = self._visible_ramp(current, possible_car, self._settled_other)
+                held_room = [max(0.0, limit - max(0.0, m - max(ev, c)))
+                             for m, ev, c in zip(current, total_car, credit)]
+                room = [r if meter > limit else max(r, min(previous, held))
+                        for r, meter, previous, held
+                        in zip(room, current, offered, held_room)]
             permitted = self.charging_permitted()
             allocation = allocate(room, demands, strategy=opts.allocation_strategy,
                                   total_cap=None if permitted else 0.0)

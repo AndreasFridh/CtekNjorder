@@ -83,6 +83,19 @@ class ChargerState:
                     return low
         return [0.0, 0.0, 0.0]
 
+    def maximum_draw(self, start: float, end: float) -> list[float]:
+        """The most the car drew at any point a meter sample may come from."""
+        with self._lock:
+            high = None
+            for stamp, draw in reversed(self.history):
+                if stamp > end:
+                    continue
+                values = [a if math.isfinite(a) and a > 0 else 0.0 for a in draw]
+                high = values if high is None else [max(a, b) for a, b in zip(high, values)]
+                if stamp <= start:
+                    return high
+        return high or [0.0, 0.0, 0.0]
+
     def snapshot(self) -> dict:
         with self._lock:
             return {
