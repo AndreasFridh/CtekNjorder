@@ -297,65 +297,6 @@ def _assert_within_phase_limits(headroom, chargers, alloc) -> None:
                     alloc[c.id] = 0
 
 
-def apply_dwell(
-    now: float,
-    proposed: dict[str, int],
-    previous: dict[str, int],
-    changed_at: dict[str, float],
-    dwell: float,
-    restart_hold: float = 90.0,
-    stopped_at: dict[str, float] | None = None,
-) -> dict[str, int]:
-    """
-    Hold a charger steady before changing it again.
-
-    Every change makes a car ramp, and while it ramps the meter reading and the
-    reported draw describe different instants - so the inferred baseline moves,
-    the headroom moves, and the split comes out slightly different. With two
-    cars that feedback sustains itself and the setpoints never stop twitching.
-
-    Only increases wait out `dwell`. Even a one-amp reduction may be needed
-    to keep a phase under its limit.
-
-    **Stopping is always immediate. Restarting never is.** That asymmetry is the
-    important part. Cars do not treat a charging session as free: several
-    stop-start cycles in quick succession and many will fault and refuse to
-    charge until they are unplugged and plugged back in. So pausing stays
-    instant, because that is the direction that protects the fuse, but coming
-    back off zero waits `restart_hold` - long enough for a slow meter to have
-    caught up, so the restart is made on real information rather than on the
-    tail of the last change.
-    """
-    out: dict[str, int] = {}
-    stopped_at = stopped_at if stopped_at is not None else {}
-
-    for cid, want in proposed.items():
-        prev = previous.get(cid, 0)
-
-        if want <= 0:
-            if prev > 0:
-                stopped_at[cid] = now
-                changed_at[cid] = now
-            out[cid] = 0
-            continue
-
-        if prev <= 0:
-            waited = now - stopped_at.get(cid, -1e9)
-            if waited < restart_hold:
-                out[cid] = 0          # still settling after the last stop
-                continue
-            changed_at[cid] = now
-            out[cid] = want
-            continue
-
-        if want > prev and (now - changed_at.get(cid, -1e9)) < dwell:
-            want = prev
-        if want != prev:
-            changed_at[cid] = now
-        out[cid] = want
-    return out
-
-
 class DemandTracker:
     """
     Works out what each charger can actually use, from what it does.
@@ -465,9 +406,8 @@ class DemandTracker:
         # state and commanding 6 A moves it back, so our own decisions show up
         # here as State changes. Believing them made an empty charger toggle for
         # ever: offered 6 A, judged idle after IDLE_AFTER, paused - and pausing
-        # changed State, which read as a car arriving, which offered 6 A again
-        # once `restart_hold` expired. A square wave on an empty charger, with a
-        # period of exactly IDLE_AFTER + restart_hold.
+        # changed State, which looked like a car arriving and led to another
+        # offer. This could repeat indefinitely.
         previous = self._state.get(cid, _UNSET)
         self._state[cid] = state
         settled = (now - self._commanded_at.get(cid, -1e9)) >= self.STATE_SETTLE

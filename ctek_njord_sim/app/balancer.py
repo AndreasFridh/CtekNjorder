@@ -1,9 +1,8 @@
 """
-Load-balancing decision logic.
+Nanogrid Air reference model for capture replay and shared decision types.
 
-Pure and side-effect free: feed it measurements, get a setpoint in amps. All
-the safety-relevant reasoning lives here so it can be exercised offline against
-recorded captures without touching a real charger.
+The live add-on calculates a direct per-phase budget separately; replay retains
+the real adapter's observed timing for comparison.
 """
 from __future__ import annotations
 
@@ -153,15 +152,7 @@ class Balancer:
         ev_uses_phase: list[int] | None,
         baseline: list[float] | None = None,
     ) -> Decision:
-        """
-        Everything `compute` does except working out the headroom itself.
-
-        Split out so a caller that arrives at the headroom another way - by
-        regulating the meter reading directly, rather than by subtracting the
-        cars out of it - still gets the cold start, the raise delay, the settle
-        guard, the legal-value snapping and the stale-data fallback. Those are
-        the safety-carrying parts and there should be exactly one copy of them.
-        """
+        """Apply the reference adapter's timing and limits to its headroom."""
         cfg = self.cfg
         if not headroom or data_age > cfg.stale_timeout:
             why = "no house data" if not headroom else f"house data {data_age:.0f}s old"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.3
+
+- Removed unused ramp and restart-hold code after the switch to direct
+  per-phase balancing. The meter cadence display, saved-option compatibility,
+  and the Nanogrid Air capture replay model are unchanged.
+
 ## 0.28.2
 
 - Fixed settings saves failing after the obsolete fallback current setting was

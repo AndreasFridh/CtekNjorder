@@ -177,7 +177,8 @@ value between 1 and 5 — below `MinAllowedCurrent` the only option is to pause.
 **This describes the Nanogrid Air, not this add-on.** The subtraction above is
 a feedback loop with a gain of one, and it oscillates on any meter slower than
 the captures' — presumably why the adapter waits three readings before raising.
-This add-on no longer copies it; see `app/regulator.py`. The snapping rule
+The live add-on uses direct, time-aligned headroom instead of replaying the
+Nanogrid Air timing; see `ctek_njord_sim/app/main.py`. The snapping rule
 above is the charger's, and still applies.
 
 ### Phase rotation

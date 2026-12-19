@@ -52,7 +52,7 @@ from .netmon import LinkMonitor
 from .history import History
 from .optionspec import LIVE_KEYS
 from .protocol import PHASE_ROTATIONS, meter_for_hold, resend_needed
-from .regulator import MeterCadence
+from .meter_cadence import MeterCadence
 from .sessions import SessionLog
 from .web import WebUI
 from . import supervisor
@@ -126,7 +126,6 @@ class Service:
         self.last_demands: dict = {}
         self._alloc_changed_at: dict[str, float] = {}
         self.alloc_reason = "starting up"
-        self.over_fuse = 0.0
         self.permitted = True
         self.cars_drawing = False
         self.last_decision = None
@@ -295,7 +294,6 @@ class Service:
             total_car = [0.0] * 3
             self.last_baseline = None
             room = [0.0] * 3
-            self.over_fuse = 0.0
             if current and problem is None:
                 samples = self._meter_samples()
                 for client in bound:
@@ -303,7 +301,6 @@ class Service:
                     total_car = [a + b for a, b in zip(total_car, draw)]
                 self.last_baseline = [max(0.0, m - ev) for m, ev in zip(current, total_car)]
                 room = [max(0.0, limit - load) for load in self.last_baseline]
-                self.over_fuse = max(0.0, max(current) - limit)
                 self.last_step_at = wall
                 _LOG.debug("balance: meter=%s ev=%s other=%s room=%s",
                            current, total_car, self.last_baseline, room)

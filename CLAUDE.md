@@ -88,13 +88,14 @@ cold starts, on either side. Any steady-state divergence is a regression.
 
 **A green replay does not mean the add-on works.** `compute()` is the Nanogrid
 Air's model, kept only as the reference the replay compares against. The add-on
-regulates the meter reading itself through `app/regulator.py` and enters the
-balancer at `from_headroom()`, which the replay never touches.
+uses `app/main.py` to compute a direct per-phase budget from the meter minus
+time-aligned charger draw and sends it to the allocator. The replay does not
+exercise that live path.
 
 For behaviour a capture cannot show - overload, pause, recovery, a lagging
 meter - use the offline rig (`tools/mock_charger.py` + `tools/mock_hass.py
 --meter-lag 10`), which runs the add-on with `dry_run: false` against nothing
-real. Set `log_level: debug` and read the `regulator:` lines: they show the
+real. Set `log_level: debug` and read the `balance:` lines: they show the
 reading, the car draw and the resulting allowance, which is the only practical
 way to see why a setpoint moved.
 

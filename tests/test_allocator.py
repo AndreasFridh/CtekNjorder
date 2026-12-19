@@ -336,7 +336,7 @@ def test_our_own_pause_is_not_mistaken_for_a_car_arriving():
     moves it back, so our own decisions surface here as State changes. Reading
     them as news cleared the empty conclusion, re-offered current, and the
     charger toggled between nothing and the minimum for ever - with a period of
-    exactly IDLE_AFTER + restart_hold.
+    the idle timeout plus the old restart delay.
     """
     t = DemandTracker()
     t.update(0.0, "a", setpoint=6, drawn=0.0)
@@ -461,38 +461,6 @@ def test_an_unused_offer_is_still_evidence_of_an_empty_charger():
     t = DemandTracker()
     t.update(0.0, "d", setpoint=10, drawn=0.0)
     assert not t.wants_current(t.IDLE_AFTER + 1, "d", state=None, drawn=0.0)
-
-
-# ---------- damping the last amp of chatter ----------
-
-def test_a_one_amp_nudge_waits_but_a_real_drop_does_not():
-    from app.allocator import apply_dwell
-    changed = {"a": 100.0}
-    prev = {"a": 9}
-
-    held = apply_dwell(105.0, {"a": 10}, prev, dict(changed), 20.0)
-    assert held["a"] == 9, "a single amp is not worth the ramp"
-
-    reduced = apply_dwell(105.0, {"a": 8}, prev, dict(changed), 20.0)
-    assert reduced["a"] == 8, "even a one-amp cut must not wait"
-
-    urgent = apply_dwell(105.0, {"a": 7}, prev, dict(changed), 20.0)
-    assert urgent["a"] == 7, "a real reduction must not wait"
-
-    paused = apply_dwell(105.0, {"a": 0}, prev, dict(changed), 20.0)
-    assert paused["a"] == 0, "pausing must never wait"
-
-
-def test_a_charger_starting_from_zero_does_not_wait():
-    from app.allocator import apply_dwell
-    started = apply_dwell(105.0, {"a": 6}, {"a": 0}, {"a": 100.0}, 20.0)
-    assert started["a"] == 6
-
-
-def test_the_nudge_lands_once_the_dwell_has_passed():
-    from app.allocator import apply_dwell
-    later = apply_dwell(130.0, {"a": 10}, {"a": 9}, {"a": 100.0}, 20.0)
-    assert later["a"] == 10
 
 
 def test_a_capped_car_is_not_re_probed_just_for_using_a_smaller_offer():
@@ -644,56 +612,6 @@ def test_state_two_still_counts_before_an_offer_has_been_ignored():
     t = DemandTracker()
     t.update(0.0, "d", setpoint=16, drawn=0.0)
     assert t.wants_current(5.0, "d", state=2, drawn=0.0)
-
-
-# ---------- protecting the car from repeated stop-start ----------
-
-def test_stopping_is_immediate_but_restarting_waits():
-    """
-    Many cars fault and refuse to charge after several quick stop-start
-    cycles, so the two directions cannot be treated alike. Pausing protects
-    the fuse and must never wait; restarting protects the car and must.
-    """
-    from app.allocator import apply_dwell
-    changed, stopped = {}, {}
-
-    out = apply_dwell(100.0, {"a": 0}, {"a": 16}, changed, 20.0,
-                      restart_hold=90.0, stopped_at=stopped)
-    assert out["a"] == 0, "pausing must be instant"
-
-    out = apply_dwell(110.0, {"a": 16}, {"a": 0}, changed, 20.0,
-                      restart_hold=90.0, stopped_at=stopped)
-    assert out["a"] == 0, "restarting ten seconds later would cycle the car"
-
-    out = apply_dwell(100.0 + 95, {"a": 16}, {"a": 0}, changed, 20.0,
-                      restart_hold=90.0, stopped_at=stopped)
-    assert out["a"] == 16, "but it does start again once the hold has passed"
-
-
-def test_a_car_cannot_be_cycled_repeatedly():
-    """The failure that reached real hardware: stop, start, stop, start."""
-    from app.allocator import apply_dwell
-    changed, stopped = {}, {}
-    state = {"a": 16}
-    starts = 0
-
-    # Headroom flapping every few seconds, as a lagging meter makes it do.
-    for i in range(60):
-        now = 100.0 + i * 5
-        want = 16 if i % 2 else 0
-        state = apply_dwell(now, {"a": want}, state, changed, 20.0,
-                            restart_hold=90.0, stopped_at=stopped)
-        if state["a"] > 0 and want == 16:
-            starts += 1
-
-    assert starts <= 4, f"the car was started {starts} times in five minutes"
-
-
-def test_the_hold_does_not_delay_a_charger_that_never_stopped():
-    from app.allocator import apply_dwell
-    out = apply_dwell(100.0, {"a": 10}, {"a": 8}, {"a": 0.0}, 20.0,
-                      restart_hold=90.0, stopped_at={})
-    assert out["a"] == 10
 
 
 def test_reading_the_verdict_does_not_swallow_a_car_arriving():
