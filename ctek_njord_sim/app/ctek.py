@@ -197,6 +197,11 @@ class CtekClient:
             self._c.subscribe(t, qos=0)
         # Diagnostic only; many small brokers publish nothing here.
         self._c.subscribe("$SYS/broker/clients/connected", qos=0)
+        # A broker reconnect is not a fresh allowance. Restore a known pause
+        # before meter/adapter announcements, without replaying a positive offer.
+        self._reasserted_at = -1e9
+        if self._sent_value == 0 and not self.dry_run:
+            self.publish_setpoint(0)
         self.announce()
 
     def ensure_connected(self) -> None:

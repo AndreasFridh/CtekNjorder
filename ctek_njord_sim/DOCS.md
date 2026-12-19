@@ -384,9 +384,12 @@ household load itself is swinging.
 
 ## Limitations
 
-The failsafe behaviour when the controller goes silent is **not yet
-characterised** — it is not known whether the charger holds the last setpoint,
-decays to 6 A, or stops. Until that is established, treat a crash of this
-add-on as unsafe rather than assuming the charger fails safe.
+The maintainer reports that the charger falls back to its minimum (typically
+6 A) when it loses controller contact. The add-on counters a higher offer while
+connected and restores a known 0 A pause immediately on reconnect. It cannot
+override the charger while the MQTT link is down, and the timeout and ordering
+on physical hardware have not been measured.
 
-Only `State: 2` (charging) has been observed, so other states are unmapped.
+The MQTT `State` field distinguishes some charging and paused states, but no
+physical unplug state has been verified. Use a plug sensor for plug-to-unplug
+sessions.

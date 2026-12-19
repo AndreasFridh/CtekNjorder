@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.1
+
+- Restore a known 0 A pause immediately on MQTT reconnect, before announcing
+  the adapter. Mirror a hold reading for any paused charger, not only during
+  a price block, to avoid the charger's own balancing undoing the pause.
+
 ## 0.24.0
 
 - Recognize room for the minimum offer between regulator steps, without

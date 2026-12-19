@@ -496,15 +496,14 @@ class Service:
             if current and (now - self._last_meter) >= opts.meter_interval:
                 voltage = self.house_voltage()
                 p_in, p_out = self.house_power(current, voltage)
-                if not permitted:
-                    # Report an overloaded house so the charger's own
-                    # balancing also says 0 instead of fighting our pause.
-                    current_out = meter_for_hold(current)
-                    p_in = sum(c * v for c, v in zip(current_out, voltage)) / 1000.0
-                else:
-                    current_out = current
                 for client in bound:
-                    client.publish_meter_data(current_out, voltage, p_in, p_out)
+                    if self.allocation[client.id] == 0:
+                        # Keep the charger's own balancer from undoing a pause.
+                        held = meter_for_hold(current)
+                        held_power = sum(c * v for c, v in zip(held, voltage)) / 1000.0
+                        client.publish_meter_data(held, voltage, held_power, p_out)
+                    else:
+                        client.publish_meter_data(current, voltage, p_in, p_out)
                 self._last_meter = now
 
             live_draw = [0.0] * 3

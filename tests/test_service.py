@@ -52,7 +52,8 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
     client.topics = object()
     sent = []
     client.publish_setpoint = sent.append
-    client.publish_meter_data = lambda *args: None
+    mirrored = []
+    client.publish_meter_data = lambda current, *_: mirrored.append((sent[-1], current))
     clock = [1000.0]
     monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
     client.state.updated_at = time.time()
@@ -90,6 +91,9 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
     assert all(a == 0 and 'meter feedback' in reason for a, reason in observed[115:120])
     assert all(a == 6 for a, _ in observed[120:])
     assert set(sent) == {0, 6}
+    assert any(offer == 0 for offer, _ in mirrored)
+    assert any(offer == 6 for offer, _ in mirrored)
+    assert all((min(current) >= 100) == (offer == 0) for offer, current in mirrored)
 
 
 def test_minimum_does_not_wait_for_the_next_paced_regulator_step(tmp_path, monkeypatch):

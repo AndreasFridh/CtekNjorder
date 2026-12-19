@@ -50,6 +50,26 @@ def test_activity_distinguishes_pause_echo_from_foreign_override(monkeypatch):
     ]
 
 
+def test_reconnect_restores_pause_before_announcing_and_counters_fallback(monkeypatch):
+    from app.ctek import CtekClient
+
+    client = CtekClient("localhost", charger_serial="TEST0001", dry_run=False)
+    events = []
+    monkeypatch.setattr(client._c, "subscribe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(client, "_publish", lambda topic, payload: events.append(topic))
+    monkeypatch.setattr(client, "announce", lambda: events.append("announce"))
+    client._on_connect(client._c, None, None, 0)
+    topic = client.topics.control_current
+    client.publish_setpoint(0)
+    client._heard_command(6)
+    events.clear()
+    client._on_disconnect(client._c, None, None, 0)
+    client._on_connect(client._c, None, None, 0)
+    assert events == [topic, "announce"]
+    client._heard_command(6)
+    assert events == [topic, "announce", topic]
+
+
 def test_a_pause_the_car_charges_through_is_sent_again():
     assert resend_needed(0, PAUSE_BREACH, since_sent=PAUSE_RESEND_EVERY,
                          heartbeat=False), "must not wait for the heartbeat"

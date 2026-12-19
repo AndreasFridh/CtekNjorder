@@ -255,7 +255,11 @@ then throttle against the wrong phase. `PrimaryPhase: 1` and
    were fighting (see below). A December 2026 field log also shows repeated
    foreign 6 A offers while the add-on held 0 A, with `4 → 2 → 3` and brief
    0.4–0.6 A wake-ups. The log does not identify the source of the offers,
-   the reason for the 0 A allocation, or a physical unplug state.
+   the reason for the 0 A allocation, or a physical unplug state. The maintainer
+   identifies 6 A as the charger's built-in minimum fallback on loss of
+   controller contact. The snippet does not timestamp link loss or establish
+   the fallback timeout. The three local MQTT captures contain only `State: 2`
+   and no explicit plug flag on the outlet update; `status[0]` repeats the state.
 4. **Does the charger require `adapterinfo`** before honouring a setpoint, or is
    the control topic sufficient alone?
 5. **No overload event captured.** The house baseline never exceeded 5.5 A, so
