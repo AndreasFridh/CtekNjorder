@@ -64,8 +64,13 @@ not used for control or plug detection.
 ### Published by the NANOGRID AIR (we must reproduce)
 
 Meter data goes out on **two parallel topic trees** with identical payloads,
-about 1 s apart. The `sma` tree ("smart meter adapter") is addressed to the
-charger; the `nga` tree is keyed by the adapter's own serial.
+about 1 s apart (median 1.18 s in the long capture). The `sma` tree ("smart
+meter adapter") is addressed to the charger; the `nga` tree is keyed by the
+adapter's own serial. In a December 2026 live trace, the add-on sent the
+copies back-to-back, followed in several cycles by a `0` within 100 ms with
+no matching add-on pause request. The timing suggests a meter-triggered
+response but does not identify the publisher. The add-on now spaces the
+copies without delaying the primary reading or any current command.
 
 **`ctek/client/{CB}/sma/adapterinfo`** and **`ctek/nga/{CB}/adapterinfo`** — retained
 ```json

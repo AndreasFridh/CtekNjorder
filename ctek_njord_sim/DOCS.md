@@ -339,7 +339,10 @@ each phase's budget without spending it twice.
 
 **Other MQTT command** on a charger card shows a recent lower setpoint seen on
 its control topic. It is not an acknowledgment, and MQTT does not identify the
-sender. The add-on does not immediately counter a lower command.
+sender. The add-on does not immediately counter a lower command. If stops
+follow meter updates, check for a second controller before attempting to
+change the charger limits. The two meter topic copies are sent about one
+second apart, as in the original adapter captures.
 
 Open **Settings → Live charger log** to investigate an unexpected wake-up. Compare
 the UTC timestamps of the observed foreign setpoint, any request to reassert

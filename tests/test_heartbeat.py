@@ -92,6 +92,44 @@ def test_reconnect_restores_pause_before_announcing_and_counters_fallback(monkey
     assert events == [topic, "announce", topic]
 
 
+def test_meter_mirror_is_staggered_and_canceled_on_pause(monkeypatch):
+    from types import SimpleNamespace
+    from app import ctek
+    from app.protocol import Topics
+
+    client = ctek.CtekClient("localhost", dry_run=False)
+    client.topics = Topics("TEST0001", "TEST0002")
+    client.connected.set()
+    sent = []
+    pending = []
+
+    class Timer:
+        canceled = False
+
+        def cancel(self):
+            self.canceled = True
+
+    def schedule(delay, callback, *args):
+        assert delay == 1.0
+        timer = Timer()
+        pending.append((timer, lambda: callback(*args)))
+        return timer
+
+    loop = SimpleNamespace(call_later=schedule)
+    monkeypatch.setattr(ctek, "asyncio", SimpleNamespace(get_running_loop=lambda: loop))
+    monkeypatch.setattr(client, "_publish", lambda topic, payload: sent.append(topic))
+    primary, mirror = client.topics.meter_data_topics
+    client.publish_meter_data([5.4] * 3, [230.0] * 3, 3.7)
+    assert sent == [primary]
+    pending[-1][1]()
+    assert sent == [primary, mirror]
+
+    client.publish_meter_data([5.4] * 3, [230.0] * 3, 3.7)
+    client.publish_setpoint(0)
+    assert pending[-1][0].canceled
+    assert sent[-2:] == [primary, client.topics.control_current]
+
+
 def test_a_pause_the_car_charges_through_is_sent_again():
     assert resend_needed(0, PAUSE_BREACH, since_sent=PAUSE_RESEND_EVERY,
                          heartbeat=False), "must not wait for the heartbeat"

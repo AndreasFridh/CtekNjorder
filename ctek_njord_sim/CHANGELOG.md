@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.2
+
+- Match the original Nanogrid Air's spacing between the two meter topic
+  copies. The charger-addressed copy still goes out immediately; a pause
+  cancels any pending copy of the previous reading.
+
 ## 0.30.1
 
 - Show a recent lower command from another MQTT publisher on the charger card.

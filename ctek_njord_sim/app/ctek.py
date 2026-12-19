@@ -7,6 +7,7 @@ read from the asyncio control loop.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -139,6 +140,8 @@ class CtekClient:
         self.topics: Topics | None = None
         self._announced = False
         self._last_reconnect = 0.0
+        self._connection_generation = 0
+        self._meter_mirror: asyncio.TimerHandle | None = None
         self._sent_value: int | None = None
         self._sent_at = 0.0
         self._clients_seen: str | None = None
@@ -165,6 +168,8 @@ class CtekClient:
         self._c.loop_start()
 
     def stop(self) -> None:
+        if self._meter_mirror is not None:
+            self._meter_mirror.cancel()
         self._c.loop_stop()
         try:
             self._c.disconnect()
@@ -212,6 +217,7 @@ class CtekClient:
 
     def _on_disconnect(self, client, userdata, flags, rc, properties=None):
         self.connected.clear()
+        self._connection_generation += 1
         self._raw_status = "Disconnected; showing last seen data"
         self._announced = False  # re-announce on reconnect
         _LOG.warning("[%s] disconnected from charger broker (%s)", self.name, rc)
@@ -385,13 +391,30 @@ class CtekClient:
         if self.topics is None:
             return
         payload = protocol.meter_data_payload(current, voltage, power_in, power_out)
-        for topic in self.topics.meter_data_topics:
+        primary, mirror = self.topics.meter_data_topics
+        if self._meter_mirror is not None:
+            self._meter_mirror.cancel()
+        self._publish(primary, payload)
+        # Real Nanogrid Air traffic staggers the second copy instead of
+        # sending two updates back-to-back. A newer sample supersedes it.
+        generation = self._connection_generation
+        self._meter_mirror = asyncio.get_running_loop().call_later(
+            1.0, self._publish_meter_mirror, mirror, payload, generation, self.dry_run)
+
+    def _publish_meter_mirror(self, topic: str, payload: bytes, generation: int,
+                              was_dry_run: bool) -> None:
+        self._meter_mirror = None
+        if (self.connected.is_set() and self._connection_generation == generation
+                and self.dry_run == was_dry_run):
             self._publish(topic, payload)
 
     def publish_setpoint(self, amps: int) -> None:
         """The one message that actually steers the charger."""
         if self.topics is None:
             return
+        if amps == 0 and self._meter_mirror is not None:
+            self._meter_mirror.cancel()
+            self._meter_mirror = None
         self.activity.add(self.name, f"{'Dry run: would request' if self.dry_run else 'Requesting'} {amps} A")
         if not self.dry_run:
             with self.state._lock:
