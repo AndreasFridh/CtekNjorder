@@ -119,18 +119,18 @@ class HassClient:
         return min(stamp, time.time())
 
     def confirm_report(self, entity_id: str, state: dict) -> None:
-        """A delayed REST reply must never overwrite a newer WebSocket value."""
-        if entity_id not in self.values or state.get("state") != self.raw.get(entity_id):
-            return
+        """Recover a quiet or missed update without overwriting newer events."""
         stamp = self._report_time(state)
-        if stamp is not None and stamp > self.updated_at[entity_id]:
+        if (self.connected and entity_id in self.entity_ids and stamp is not None
+                and stamp > self.updated_at.get(entity_id, 0.0) and "state" in state):
+            self._record(entity_id, state["state"])
             self.updated_at[entity_id] = stamp
 
     def _record_state(self, eid: str, state: dict) -> None:
         if eid not in self.entity_ids:
             return
-        self._record(eid, state.get("state"))
         stamp = self._report_time(state)
+        self._record(eid, state.get("state"))
         if stamp is not None:
             self.updated_at[eid] = stamp
 

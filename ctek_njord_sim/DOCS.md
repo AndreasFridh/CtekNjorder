@@ -301,8 +301,10 @@ rather than charge slower, so the add-on commands 0 and pauses.
   Raising still waits `raise_delay`; restarting also respects `restart_hold`.
 - **Waits for feedback.** Before increasing an existing allocation, each phase
   the car uses must have a report estimated to cover the last allocation change.
-  For unchanged values the add-on checks Home Assistant's `last_reported` in
-  the background. Without confirmation an increase can remain on hold.
+  The add-on checks Home Assistant's `last_reported` in the background, even
+  when phases are unchanged. It can recover missed updates, but it will not
+  treat an old report as new just because Home Assistant responds. If an
+  increase is on hold, the dashboard shows which phase or feed is blocking it.
   **Meter rate** measures report spacing, not the age of the reading.
 - **Ignores its own wake.** For a few seconds after each change the car is
   still ramping and the meter still reports its previous draw. The add-on

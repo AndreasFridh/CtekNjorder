@@ -42,18 +42,26 @@ def test_a_steady_reading_is_not_stale():
     assert c.feed_age(PHASES) == 0.0, "but our picture is still current"
 
 
-def test_quiet_phase_needs_a_matching_new_report():
+def test_quiet_phase_timestamp_advances_with_a_new_report():
     from datetime import datetime, timezone
 
     c = connected_client()
     eid = PHASES[0]
     c._record_state(eid, {"state": "4.0", "last_reported": "1970-01-01T00:01:40+00:00"})
     report = datetime.fromtimestamp(120, timezone.utc).isoformat()
-    c.confirm_report(eid, {"state": "6.0", "last_reported": report})
-    assert c.updated_at[eid] == 100
     c.confirm_report(eid, {"state": "4.0", "last_reported": report})
     assert c.updated_at[eid] == 120
     assert c.value(eid) == 4.0
+
+
+def test_refresh_recovers_a_missed_state_but_ignores_an_older_reply():
+    c = connected_client()
+    eid = PHASES[0]
+    c._record_state(eid, {"state": "10.6", "last_reported": "1970-01-01T00:01:40+00:00"})
+    c.confirm_report(eid, {"state": "5.5", "last_reported": "1970-01-01T00:02:00+00:00"})
+    c.confirm_report(eid, {"state": "10.6", "last_reported": "1970-01-01T00:01:59+00:00"})
+    assert c.updated_at[eid] == 120
+    assert c.value(eid) == 5.5
 
 
 def test_an_entity_we_have_never_seen_is_stale():

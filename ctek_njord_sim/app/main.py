@@ -426,13 +426,21 @@ class Service:
                 # A cached pre-change reading cannot confirm a new offer.
                 elapsed = now - settled_since
                 phases = self._phases_of(states[cid])
-                if current and (age > 0 or any(
-                    wall - samples[p] > elapsed or
-                    wall - self.hass.updated_at.get(opts.current_entities[p], 0.0) > opts.stale_timeout
-                    for p in phases
-                )):
-                    allocation.per_charger[cid] = previous
-                    holds.append(f"{client.name}: waiting for meter feedback")
+                if current:
+                    blocked = []
+                    for p in phases:
+                        report_age = wall - self.hass.updated_at.get(opts.current_entities[p], 0.0)
+                        if report_age > opts.stale_timeout:
+                            blocked.append(f"L{p + 1} last report {report_age:.0f}s ago")
+                        elif wall - samples[p] > elapsed:
+                            blocked.append(f"L{p + 1} sample predates last change")
+                    if not self.hass.connected:
+                        blocked.insert(0, "Home Assistant disconnected")
+                    elif age > 0:
+                        blocked.insert(0, "meter data unavailable")
+                    if blocked:
+                        allocation.per_charger[cid] = previous
+                        holds.append(f"{client.name}: waiting for meter feedback ({', '.join(blocked)})")
             settled = apply_dwell(
                 now, allocation.per_charger, self.allocation,
                 self._alloc_changed_at, ALLOC_DWELL,
@@ -835,13 +843,15 @@ class Service:
         """Refresh quiet phases without blocking overload detection on REST."""
         while True:
             await asyncio.sleep(Regulator.LAG_FLOOR)
-            for eid in self.opts.current_entities:
-                if not self.hass.connected or self.hass.age(eid) < Regulator.LAG_FLOOR:
-                    continue
-                try:
-                    self.hass.confirm_report(eid, await supervisor.get_state(eid))
-                except Exception as exc:  # A failed refresh must not stop the control loop.
-                    _LOG.debug("could not confirm meter report for %s: %s", eid, exc)
+            if self.hass.connected:
+                await asyncio.gather(*(self._refresh_meter_phase(eid)
+                                       for eid in self.opts.current_entities))
+
+    async def _refresh_meter_phase(self, eid: str) -> None:
+        try:
+            self.hass.confirm_report(eid, await supervisor.get_state(eid))
+        except Exception as exc:  # A failed refresh must not stop the control loop.
+            _LOG.debug("could not confirm meter report for %s: %s", eid, exc)
 
     async def ha_output_loop(self) -> None:
         """Keep the add-on's own entities in Home Assistant up to date."""

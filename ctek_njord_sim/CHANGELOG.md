@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.27.3
+
+- Recover missed meter updates from Home Assistant using report timestamps.
+  Refresh phases concurrently and identify the phase or unavailable feed that
+  is holding up a charging increase.
+
 ## 0.27.2
 
 - Dashboard charger cards show the MQTT state description alongside its numeric

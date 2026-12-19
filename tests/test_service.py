@@ -169,7 +169,7 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
     assert all(a == 6 for a, _ in observed[:25])
     assert all(a == 0 for a, _ in observed[25:115])
     assert 'restart hold' in observed[100][1]
-    assert all(a == 0 and 'meter feedback' in reason for a, reason in observed[115:120])
+    assert all(a == 0 and 'L2 last report' in reason for a, reason in observed[115:120])
     assert all(a == 6 for a, _ in observed[120:])
     assert set(sent) == {0, 6}
     assert any(offer == 0 for offer, _ in mirrored)
