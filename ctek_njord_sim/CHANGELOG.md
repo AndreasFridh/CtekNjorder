@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.30.0
+
+- When one charger starts or resumes, keep its first safe offer stable against
+  increases for one meter feedback window. Cuts and pauses still apply at once.
+
 ## 0.29.0
 
 - Prevent delayed meter readings from giving back amps based on a recent EV

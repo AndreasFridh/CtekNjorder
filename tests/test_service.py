@@ -219,7 +219,9 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
         client.state.updated_at = time.time()
         client.state.history.append((clock[0], client.state.current))
         delayed = client.state.current_at(clock[0] - 10)[0]
-        other = 10.1 if t == 25 else (2.0 if t < 2 else 9.0)
+        # After the resume the readings briefly show extra room. Do not
+        # increase the first offer while the car is still starting.
+        other = 10.1 if t == 25 else (2.0 if t < 2 or 27 <= t < 30 else 9.0)
         for eid, load in zip(svc.opts.current_entities, [1.0, other, 1.0]):
             if eid == "b" and 31 <= t < 70:
                 continue

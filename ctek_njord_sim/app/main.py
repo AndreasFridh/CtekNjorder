@@ -125,6 +125,7 @@ class Service:
         self.allocation: dict[str, int] = {c.id: 0 for c in self.clients}
         self.last_demands: dict = {}
         self._alloc_changed_at: dict[str, float] = {}
+        self._resuming_since: dict[str, float] = {}
         self.alloc_reason = "starting up"
         self.permitted = True
         self.cars_drawing = False
@@ -345,6 +346,19 @@ class Service:
             permitted = self.charging_permitted()
             allocation = allocate(room, demands, strategy=opts.allocation_strategy,
                                   total_cap=None if permitted else 0.0)
+            if permitted and problem is None and len(demands) == 1:
+                demand = demands[0]
+                cid = demand.id
+                previous = self.allocation.get(cid, 0)
+                started = self._resuming_since.get(cid)
+                target = allocation.per_charger[cid]
+                # Give the first offer time to show up in the meter before
+                # increasing it. Never hold back a reduction, including 0 A.
+                settling = max(MIN_METER_LAG, opts.meter_lag) + self.meter_cadence.period
+                if (started is not None and now - started < settling
+                        and previous >= demand.min_current and target > previous):
+                    allocation.per_charger[cid] = previous
+                    allocation.reason = f"{previous} A while the car starts"
             self._aggregate_ceiling = sum(d.max_current for d in demands)
             self._minimum = min(d.min_current for d in demands)
             if not permitted:
@@ -355,8 +369,13 @@ class Service:
                 self.activity.add("Charge-enable gate", "Charging permitted" if permitted else "Blocked: 0 A")
             self.permitted = permitted
             for cid, offer in allocation.per_charger.items():
-                if offer != self.allocation.get(cid, 0):
+                previous = self.allocation.get(cid, 0)
+                if offer != previous:
                     self._alloc_changed_at[cid] = now
+                if offer == 0:
+                    self._resuming_since.pop(cid, None)
+                elif previous == 0:
+                    self._resuming_since[cid] = now
             self.allocation = allocation.per_charger
             self.alloc_reason = allocation.reason
             self.last_decision = Decision(sum(self.allocation.values()), allocation.reason,

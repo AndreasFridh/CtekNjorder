@@ -109,6 +109,10 @@ Power in **kW** — note the charger's own `info.power` is in **W**.
 > overridden within seconds (the car restarted every cycle), and a steady `7`
 > overridden to `16` for a few seconds every ten. Since 0.20.0 the add-on
 > immediately re-sends its own setpoint whenever a higher foreign one arrives.
+> In a December 2026 live observation, states 2 and 3 still alternated while
+> a positive 6–10 A offer was maintained, with brief draw below 1 A. A
+> separate stop followed a meter update while the car was drawing about
+> 6 A. State transitions alone do not identify which side stopped charging.
 > **Confirmed in the field (2026-09-24):** with that in place the start-stop
 > cycling stopped. A charger overridden for ~0.1-0.3 s does not act on it.
 >

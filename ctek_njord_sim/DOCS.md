@@ -282,8 +282,10 @@ EV_budget  = max(0, main_fuse - safety_margin - other_load)
 
 With a 16 A main fuse, zero margin and 9 A of other load on the busiest
 phase, one three-phase charger gets a 7 A offer on the next control tick.
-There is no software ramp, raise delay, dwell or restart hold. The vehicle
-may still take time to respond. With multiple chargers, the allocator shares
+There is no ramp or wait before the first safe offer. With one charger, after
+starting or resuming, increases wait one feedback window (meter lag plus one
+reporting interval) so the meter can reflect the first offer. Reductions and
+pauses never wait. With multiple chargers, the allocator shares
 each phase's budget without spending it twice.
 
 - The EV reading comes from charger history at or before the estimated meter
