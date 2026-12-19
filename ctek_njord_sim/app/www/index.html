@@ -803,10 +803,6 @@ function field(sp) {
         <label class="cen"><input type="checkbox" class="cenabled"
           ${has && r.enabled !== false ? 'checked' : ''} ${has ? '' : 'disabled'}> on</label>
         <input type="hidden" class="cserial" value="${esc(r.serial)}">
-        <label style="grid-column:1/-1">Plug sensor (optional)
-          <input type="text" class="cplug" placeholder="binary_sensor.car_plugged_in"
-            value="${esc(r.plug_entity || '')}">
-        </label>
       </div>`; }).join('');
   }
   if (sp.type === 'bool')
@@ -892,7 +888,6 @@ function collect() {
         // Discovered at runtime, so carry the known value rather than
         // clearing it every time the form is saved.
         serial: el.querySelector('.cserial').value.trim(),
-        plug_entity: el.querySelector('.cplug').value.trim(),
         enabled: el.querySelector('.cenabled').checked,
       })).filter(r => r.host);
       return;

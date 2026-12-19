@@ -69,15 +69,15 @@ class WebUI:
         # if the user enables the unrestricted API compatibility setting.
         if request.remote not in LOOPBACK and request.remote != SUPERVISOR_IP:
             return _json_error("Raw MQTT is only reachable through Home Assistant Ingress", 403)
-        monitors = self.service.mqtt_monitors
-        chargers = [{"id": c.id, "name": c.name} for c in self.service.clients if c.id in monitors]
+        clients = {c.id: c for c in self.service.clients if c.monitor is not None}
+        chargers = [{"id": c.id, "name": c.name} for c in clients.values()]
         key = request.query.get("charger")
         if key is None and chargers:
             key = chargers[0]["id"]
-        monitor = monitors.get(key) if key is not None else None
+        client = clients.get(key) if key is not None else None
         return web.json_response({
-            "enabled": bool(monitors), "chargers": chargers, "selected": key,
-            "data": monitor.snapshot() if monitor else None,
+            "enabled": bool(clients), "chargers": chargers, "selected": key,
+            "data": client.raw_snapshot() if client else None,
         }, headers={"Cache-Control": "no-store"})
 
     async def history(self, request):

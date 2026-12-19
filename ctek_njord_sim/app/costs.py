@@ -105,7 +105,6 @@ class Session:
                                    # a car through a household peak
     min_price: float | None = None
     max_price: float | None = None
-    plug_session: bool = False
     _counter: int | None = field(default=None, repr=False)
     _last_seen: float | None = field(default=None, repr=False)
 
@@ -134,7 +133,6 @@ class Session:
             "energy_kwh": round(energy_kwh, 3),
             "cost": round(self.cost, 3),
             "currency": currency,
-            "plug_session": self.plug_session,
             "peak_current": round(self.peak_current, 1),
             "avg_current": round(self.avg_current, 1),
             "avg_price": round(self.cost / energy_kwh, 3) if energy_kwh > 0.001 else None,
@@ -173,17 +171,15 @@ class CostTracker:
         self._on_complete = on_complete
 
     def update(self, now: float, cid: str, drawn: float,
-               energy_counter: int | None, price: float | None, *,
-               plugged: bool | None = None, plug_sensor: bool = False) -> None:
-        drawing = drawn > self.START_ABOVE and plugged is not False
+               energy_counter: int | None, price: float | None) -> None:
+        drawing = drawn > self.START_ABOVE
         if drawing:
             self._drawing_since[cid] = now
 
         session = self.active.get(cid)
 
-        if session is None and (plugged is True or (not plug_sensor and drawing)):
-            session = Session(started=now, plug_session=plugged is True,
-                              _counter=energy_counter, _last_seen=now)
+        if drawing and session is None:
+            session = Session(started=now, _counter=energy_counter, _last_seen=now)
             self.active[cid] = session
             _LOG.debug("[%s] charging session started", cid)
 
@@ -223,11 +219,11 @@ class CostTracker:
             self._previously_drawing.discard(cid)
         if session is not None and not drawing:
             last = self._drawing_since.get(cid, session.started)
-            if plugged is False or (not plug_sensor and now - last >= self.IDLE_GRACE):
-                session.ended = now if plugged is False else last
+            if now - last >= self.IDLE_GRACE:
+                session.ended = last
                 self.active.pop(cid, None)
                 self._drawing_since.pop(cid, None)
-                if plugged is not False and is_trivial(session.energy_wh / 1000.0, session.peak_current):
+                if is_trivial(session.energy_wh / 1000.0, session.peak_current):
                     _LOG.debug("[%s] discarded a %.1fA blip - a car waking, not "
                                "a charging session", cid, session.peak_current)
                     return

@@ -48,7 +48,6 @@ from .costs import (
 from .ctek import CtekClient
 from .hass import HassClient
 from .netmon import LinkMonitor
-from .mqtt_monitor import MqttMonitor
 from .history import History
 from .optionspec import LIVE_KEYS
 from .protocol import PHASE_ROTATIONS, meter_for_hold, resend_needed
@@ -87,13 +86,8 @@ class Service:
         self.opts = opts
         self.started_at = time.time()
         self.version: str | None = None
-        self.plug_entities = {
-            f"{c['host']}:{c['port']}": c["plug_entity"]
-            for c in opts.active_chargers() if c.get("plug_entity")
-        }
         self.hass = HassClient(
-            list(self.plug_entities.values())
-            + opts.current_entities
+            opts.current_entities
             + opts.voltage_entities
             + [e for e in (opts.power_in_entity, opts.power_out_entity,
                            opts.charge_enable_entity, opts.price_entity) if e]
@@ -112,14 +106,10 @@ class Service:
                 meter_interval=opts.meter_interval,
                 name=c["name"],
                 activity=self.activity,
+                raw_mqtt=opts.raw_mqtt,
             )
             for c in opts.active_chargers()
         ]
-
-        self.mqtt_monitors = {
-            c.id: MqttMonitor(c.host, c.port, opts.charger_username, opts.charger_password)
-            for c in self.clients if opts.raw_mqtt
-        }
 
         self.balancer = Balancer(
             BalancerConfig(
@@ -254,16 +244,12 @@ class Service:
         for client in self.clients:
             cid = client.id
             st = states.get(cid)
-            entity = self.plug_entities.get(cid)
-            if st is None and not entity:
+            if st is None:
                 continue
-            raw = self.hass.state(entity) if entity and self.hass.connected else None
-            plugged = {"on": True, "off": False}.get(raw)
-            fresh = st is not None and st["age"] <= self.opts.stale_timeout
+            fresh = st["age"] <= self.opts.stale_timeout
             self.costs.update(
-                wall, cid, max(st["current"], default=0.0) if fresh and st else 0.0,
-                st["energy"] if fresh and st else None, price,
-                plugged=plugged, plug_sensor=bool(entity),
+                wall, cid, max(st["current"], default=0.0) if fresh else 0.0,
+                st["energy"] if fresh else None, price,
             )
 
     # ---------- control ----------
@@ -929,20 +915,10 @@ class Service:
             tasks.append(asyncio.create_task(self.ha_output_loop()))
             tasks.append(asyncio.create_task(self.meter_report_loop()))
         try:
-            for monitor in self.mqtt_monitors.values():
-                try:
-                    monitor.start()
-                except Exception:
-                    _LOG.exception("Could not start the raw MQTT monitor")
             await asyncio.gather(*tasks)
         finally:
             for t in tasks:
                 t.cancel()
-            for monitor in self.mqtt_monitors.values():
-                try:
-                    await asyncio.to_thread(monitor.stop)
-                except Exception:
-                    _LOG.exception("Could not stop the raw MQTT monitor")
             await self.web.stop()
             for client in self.clients:
                 client.stop()

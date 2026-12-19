@@ -1,5 +1,5 @@
 name: CtekNjorder
-version: "0.25.0"
+version: "0.26.0"
 slug: ctek_njord_sim
 description: >-
   Replaces the CTEK Nanogrid Air. Impersonates the adapter on the charger's own
@@ -72,7 +72,7 @@ schema:
       port: port?
       serial: str?
       enabled: bool?
-      plug_entity: str?
+      plug_entity: str? # Legacy saved option; ignored by the add-on.
   allocation_strategy: list(optimal|even)
   charger_host: str?
   charger_port: port

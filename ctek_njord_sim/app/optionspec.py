@@ -142,7 +142,7 @@ SPECS: tuple[Spec, ...] = (
               "connect to its MQTT port, not ICMP - it needs no extra "
               "privileges and tests the path charging actually uses."),
     Spec("raw_mqtt", "Raw MQTT monitor", "bool", "Behaviour", restart=True,
-         help="Open a separate read-only connection to each charger broker. "
+         help="Show raw messages on the existing charger connection. "
               "Raw data may contain private device details. Disable after troubleshooting."),
     Spec("log_level", "Log level", "select", "Behaviour",
          choices=("trace", "debug", "info", "warning", "error")),
@@ -209,7 +209,6 @@ def coerce(key: str, value):
                 "port": port,
                 "serial": str(row.get("serial") or "").strip(),
                 "enabled": bool(row.get("enabled", True)),
-                "plug_entity": str(row.get("plug_entity") or "").strip(),
             })
         if not rows:
             raise ValueError("At least one charger address is required")

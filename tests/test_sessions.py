@@ -125,25 +125,6 @@ def test_no_energy_means_no_average_price(data_dir):
 
 # ---------- what a finished session records ----------
 
-def test_plug_session_survives_a_long_pause_and_only_ends_on_unplug(data_dir):
-    log = SessionLog(data_dir)
-    tracker = CostTracker(on_complete=lambda cid, s: log.add(s.as_record(cid, cid, "SEK")))
-    tracker.update(10, "a", 0.0, 100, 2.0, plug_sensor=True, plugged=True)
-    tracker.update(20, "a", 6.0, 100, 2.0, plug_sensor=True, plugged=True)
-    tracker.update(30, "a", 6.0, 110, 2.0, plug_sensor=True, plugged=True)
-    tracker.update(40, "a", 0.0, 110, 2.0, plug_sensor=True, plugged=True)
-    tracker.update(3600, "a", 0.0, None, None, plug_sensor=True)
-    assert not log.sessions
-    assert tracker.session_for("a").started == 10
-    tracker.update(3610, "a", 0.0, 110, 2.0, plug_sensor=True, plugged=False)
-    tracker.update(3620, "a", 0.0, 110, 2.0, plug_sensor=True, plugged=True)
-    tracker.update(3630, "a", 0.0, 110, 2.0, plug_sensor=True, plugged=False)
-    charged, idle = SessionLog(data_dir).sessions
-    assert (charged["started"], charged["ended"], charged["charging_s"]) == (10, 3610, 10)
-    assert charged["energy_kwh"] == 0.01
-    assert idle["energy_kwh"] == 0.0
-
-
 def test_a_completed_session_reaches_the_log(data_dir):
     log = SessionLog(data_dir)
     tracker = CostTracker(

@@ -19,6 +19,7 @@ import paho.mqtt.client as mqtt
 
 from . import protocol
 from .activity import ChargingActivity
+from .mqtt_monitor import MqttMonitor
 from .protocol import Topics
 
 _LOG = logging.getLogger(__name__)
@@ -99,6 +100,7 @@ class CtekClient:
         meter_interval: float = 10.0,
         name: str = "",
         activity: ChargingActivity | None = None,
+        raw_mqtt: bool = False,
     ):
         self.host = host
         self.port = port
@@ -115,6 +117,9 @@ class CtekClient:
         self.dry_run = dry_run
         self.state = ChargerState()
         self.connected = threading.Event()
+        self.monitor = MqttMonitor() if raw_mqtt else None
+        self._raw_mid: int | None = None
+        self._raw_status = "Disconnected"
         self.topics: Topics | None = None
         self._announced = False
         self._last_reconnect = 0.0
@@ -132,6 +137,7 @@ class CtekClient:
         self._c.on_connect = self._on_connect
         self._c.on_message = self._on_message
         self._c.on_disconnect = self._on_disconnect
+        self._c.on_subscribe = self._on_subscribe
         self._c.reconnect_delay_set(min_delay=1, max_delay=30)
 
     # ---------- lifecycle ----------
@@ -157,15 +163,39 @@ class CtekClient:
         self._announced = False
         if was_down and self.topics is not None:
             _LOG.info("[%s] reconnected", self.name)
+        self._raw_mid = None
+        if self.monitor is not None:
+            result, mid = client.subscribe([("#", 0), ("$SYS/#", 0)])
+            if result == mqtt.MQTT_ERR_SUCCESS:
+                self._raw_mid = mid
+                self._raw_status = "Subscribing"
+            else:
+                self._raw_status = "Wildcard unavailable; showing control subscriptions"
+        self._subscribe_charger()
+
+    def _on_subscribe(self, client, userdata, mid, reason_codes, properties):
+        if mid != self._raw_mid:
+            return
+        self._raw_mid = None
+        if not reason_codes or reason_codes[0].is_failure:
+            self._raw_status = "Wildcard denied; showing control subscriptions"
+            self._subscribe_topics()
+        else:
+            self._raw_status = ("Live" if len(reason_codes) > 1 and not reason_codes[1].is_failure
+                                else "Live (system topics unavailable)")
+
+    def _subscribe_charger(self) -> None:
         if self.charger_serial:
             self._bind(self.charger_serial)
         else:
             _LOG.info("[%s] no serial configured; discovering from retained topics",
                       self.name)
-            client.subscribe(DISCOVERY_TOPIC, qos=0)
+            if self.monitor is None or self._raw_status.startswith("Wildcard"):
+                self._c.subscribe(DISCOVERY_TOPIC, qos=0)
 
     def _on_disconnect(self, client, userdata, flags, rc, properties=None):
         self.connected.clear()
+        self._raw_status = "Disconnected; showing last seen data"
         self._announced = False  # re-announce on reconnect
         _LOG.warning("[%s] disconnected from charger broker (%s)", self.name, rc)
 
@@ -193,16 +223,27 @@ class CtekClient:
             self.topics = Topics(charger=serial, adapter=self.adapter_serial)
             _LOG.info("[%s] bound to charger %s", self.name, serial)
 
-        for t in self.topics.subscriptions():
-            self._c.subscribe(t, qos=0)
-        # Diagnostic only; many small brokers publish nothing here.
-        self._c.subscribe("$SYS/broker/clients/connected", qos=0)
+        if self.monitor is None or self._raw_status.startswith("Wildcard"):
+            self._subscribe_topics()
         # A broker reconnect is not a fresh allowance. Restore a known pause
         # before meter/adapter announcements, without replaying a positive offer.
         self._reasserted_at = -1e9
         if self._sent_value == 0 and not self.dry_run:
             self.publish_setpoint(0)
         self.announce()
+
+    def _subscribe_topics(self) -> None:
+        if self.topics is None:
+            self._c.subscribe(DISCOVERY_TOPIC, qos=0)
+            return
+        for topic in self.topics.subscriptions():
+            self._c.subscribe(topic, qos=0)
+        self._c.subscribe("$SYS/broker/clients/connected", qos=0)
+
+    def raw_snapshot(self) -> dict | None:
+        if self.monitor is None:
+            return None
+        return {"status": self._raw_status, **self.monitor.snapshot()}
 
     def ensure_connected(self) -> None:
         """
@@ -227,7 +268,9 @@ class CtekClient:
 
     def _on_message(self, client, userdata, msg):
         topic = msg.topic
-        if topic.startswith("$SYS/"):
+        if self.monitor is not None:
+            self.monitor.record(msg)
+        if topic == "$SYS/broker/clients/connected":
             # How many clients the broker has. More than us (and the charger's
             # own, if it counts) means someone else is connected.
             text = msg.payload.decode("utf-8", "replace").strip()
@@ -241,11 +284,15 @@ class CtekClient:
             return
 
         # Discovery: any retained client configuration reveals a charger serial.
-        if self.topics is None and topic.startswith("ctek/ng-v2/client/"):
+        if self.topics is None and mqtt.topic_matches_sub(DISCOVERY_TOPIC, topic):
             parts = topic.split("/")
             if len(parts) >= 4:
                 self._bind(parts[3])
-            return
+                # The wildcard may have delivered retained outlet limits
+                # before the station configuration revealed the serial.
+                if (self.topics is not None and self.monitor is not None
+                        and not self._raw_status.startswith("Wildcard")):
+                    self._c.subscribe(self.topics.outlet_config, qos=0)
 
         t = self.topics
         if t is None:

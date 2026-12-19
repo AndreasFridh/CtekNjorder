@@ -34,8 +34,7 @@ def test_raw_mqtt_endpoint_is_opt_in_and_restricted(tmp_path, monkeypatch):
     local = SimpleNamespace(remote="127.0.0.1", query={})
     assert json.loads(asyncio.run(WebUI(svc).raw_mqtt(local)).text)["enabled"] is False
     cid = svc.clients[0].id
-    monitor = MqttMonitor("127.0.0.1", 1, "", "")
-    svc.mqtt_monitors[cid] = monitor
+    svc.clients[0].monitor = MqttMonitor()
     response = asyncio.run(WebUI(svc).raw_mqtt(local))
     assert response.headers["Cache-Control"] == "no-store"
     assert json.loads(response.text)["selected"] == cid
@@ -45,18 +44,24 @@ def test_raw_mqtt_endpoint_is_opt_in_and_restricted(tmp_path, monkeypatch):
 
 def test_raw_mqtt_keeps_unknown_topics_and_payload_changes(monkeypatch):
     from types import SimpleNamespace
-    from app.mqtt_monitor import MqttMonitor
+    from app.ctek import CtekClient
 
-    monitor = MqttMonitor("127.0.0.1", 1, "", "")
+    client = CtekClient("127.0.0.1", port=1, raw_mqtt=True)
+    broker = client._c
     subscriptions = []
-    broker = SimpleNamespace(subscribe=lambda filters: (subscriptions.extend(filters) or 0, 1))
-    monitor._on_connect(broker, None, None, 0, None)
-    assert subscriptions == [("#", 0), ("$SYS/#", 0)]
-    monkeypatch.setattr(monitor, "MAX_PAYLOAD", 8)
-    monkeypatch.setattr(monitor, "MAX_TOPICS", 2)
+
+    def subscribe(filters, qos=0):
+        subscriptions.append(filters)
+        return 0, len(subscriptions)
+
+    monkeypatch.setattr(broker, "subscribe", subscribe)
+    client._on_connect(broker, None, None, 0)
+    assert subscriptions == [[("#", 0), ("$SYS/#", 0)]]
+    monkeypatch.setattr(client.monitor, "MAX_PAYLOAD", 8)
+    monkeypatch.setattr(client.monitor, "MAX_TOPICS", 2)
 
     def received(topic, payload, retained=False):
-        monitor._on_message(broker, None, SimpleNamespace(
+        client._on_message(broker, None, SimpleNamespace(
             topic=topic, payload=payload, retain=retained, qos=0))
 
     received("undocumented/status", b"plugged", True)
@@ -64,12 +69,38 @@ def test_raw_mqtt_keeps_unknown_topics_and_payload_changes(monkeypatch):
     received("undocumented/status", b"unplug")
     received("$SYS/other", b"test")
     received("binary", b"\xff" * 12)
-    snap = monitor.snapshot()
+    snap = client.raw_snapshot()
+    assert client.topics is None, "diagnostics must not bind arbitrary topics"
     assert [r["topic"] for r in snap["topics"]] == ["$SYS/other", "binary"]
     assert [r["payload"] for r in snap["changes"][:2]] == ["plugged", "unplug"]
     assert snap["changes"][0]["retained"] is True
     assert snap["topics"][-1]["encoding"] == "base64"
     assert snap["topics"][-1]["truncated"] is True
+
+    received("ctek/ng-v2/client/TEST0001/configuration", b"{}", True)
+    assert client.topics.charger == "TEST0001"
+    assert subscriptions[-1] == client.topics.outlet_config
+    received(client.topics.outlet_config, b'{"FuseRating":16,"MinAllowedCurrent":6}', True)
+    assert client.state.snapshot()["min_allowed_current"] == 6
+    client._on_disconnect(broker, None, None, 0)
+    assert "Disconnected" in client.raw_snapshot()["status"]
+    client._on_connect(broker, None, None, 0)
+    assert subscriptions[-1] == [("#", 0), ("$SYS/#", 0)]
+
+
+def test_raw_mqtt_on_control_client_falls_back_if_wildcard_is_denied(monkeypatch):
+    from types import SimpleNamespace
+    from app.ctek import CtekClient, DISCOVERY_TOPIC
+
+    client = CtekClient("127.0.0.1", port=1, raw_mqtt=True)
+    broker = client._c
+    subscriptions = []
+    monkeypatch.setattr(broker, "subscribe", lambda topic, qos=0: (
+        subscriptions.append(topic) or 0, len(subscriptions)))
+    client._on_connect(broker, None, None, 0)
+    client._on_subscribe(broker, None, 1, [SimpleNamespace(is_failure=True)], None)
+    assert subscriptions[-1] == DISCOVERY_TOPIC
+    assert "denied" in client.raw_snapshot()["status"]
 
 
 def test_meter_draw_uses_each_rotated_phase_before_the_lag_cutoff(tmp_path, monkeypatch):
@@ -194,23 +225,6 @@ def test_minimum_does_not_wait_for_the_next_paced_regulator_step(tmp_path, monke
     except Done:
         pass
     assert sent[-1] == 6
-
-
-def test_plug_sensor_tracks_sessions_without_mqtt_or_an_offer(tmp_path, monkeypatch):
-    svc = service(tmp_path, monkeypatch)
-    client = svc.clients[0]
-    svc.plug_entities[client.id] = "binary_sensor.plugged"
-    svc.hass.connected = True
-    svc.hass.raw["binary_sensor.plugged"] = "on"
-    svc._track_sessions(100, {})
-    assert svc.costs.session_for(client.id).started == 100
-    svc.hass.connected = False
-    svc.hass.raw["binary_sensor.plugged"] = "off"
-    svc._track_sessions(200, {})
-    assert svc.costs.session_for(client.id) is not None
-    svc.hass.connected = True
-    svc._track_sessions(300, {})
-    assert svc.costs.last_completed(client.id).ended == 300
 
 
 def test_card_headroom_uses_latest_load_not_old_regulator_spare(tmp_path, monkeypatch):

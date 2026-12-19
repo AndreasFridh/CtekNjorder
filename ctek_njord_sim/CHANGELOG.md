@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0
+
+- Raw MQTT diagnostics use the existing charger connection instead of opening
+  a second client. If wildcard access is denied, show the normal subscriptions.
+- Removed the Home Assistant plug sensor from settings and session tracking.
+  Existing saved options and session records remain readable.
+
 ## 0.25.0
 
 - Added an opt-in, read-only Raw MQTT panel to Settings. Inspect the latest

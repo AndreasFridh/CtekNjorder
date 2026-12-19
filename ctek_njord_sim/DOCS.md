@@ -222,8 +222,10 @@ and filter by topic. **Latest by topic** shows the last message seen per topic;
 check a physical plug transition, filter on `/update`, unplug and reconnect,
 and compare the timestamped payloads.
 
-The read-only monitor uses a separate connection and subscribes to `#` and
-`$SYS/#`. It can only see messages the broker exposes to those subscriptions,
+The read-only monitor reuses the charger?s existing MQTT connection and
+subscribes to `#` and `$SYS/#` on that connection. If the broker denies the
+wildcard, it shows the normal control subscriptions instead. It can only see
+messages the broker exposes,
 including retained messages when available. It does not publish, scan other
 hosts or access internal charger state. It keeps up to 256 topics and 120
 changes per charger in memory, previews up to 4 KiB per payload, and shows
@@ -238,16 +240,9 @@ across restarts: which charger, the day, start and end times, how long it ran,
 how long it actually charged, energy, cost, the average price paid, and the
 peak current drawn.
 
-For one session per physical connection, set **Plug sensor** on the charger
-row under **Settings → Chargers**, then restart the add-on. Use a Home Assistant
-binary sensor that is `on` while the car is plugged in and `off` when unplugged,
-not one that says whether the car is charging. A session starts at plug-in,
-stays open through pauses, and ends at unplug, even if it delivered no energy.
-An unavailable sensor does not end a session. Without a plug sensor, the add-on
-can only infer sessions from actual draw and may split them after a long pause.
-Previously saved sessions cannot be regrouped automatically. If the add-on
-starts while a car is already plugged in, the session starts when the add-on
-first observes the sensor; active sessions are not restored after a restart.
+Sessions are inferred from MQTT current draw, not from charge permission or a
+Home Assistant plug sensor. Pauses can split a session: the charger?s MQTT
+status has no verified physical unplug indicator yet. Existing records are kept.
 
 Elapsed time and charging time are listed separately on purpose. Load balancing
 pauses a car through a household peak, so a session can run for hours while
@@ -409,5 +404,5 @@ override the charger while the MQTT link is down, and the timeout and ordering
 on physical hardware have not been measured.
 
 The MQTT `State` field distinguishes some charging and paused states, but no
-physical unplug state has been verified. Use a plug sensor for plug-to-unplug
-sessions.
+physical unplug state has been verified. The Raw MQTT panel can help identify
+which topic or state changes on unplug.
