@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.0
+
+- Added an opt-in, read-only Raw MQTT panel to Settings. Inspect the latest
+  broker payload per topic or recent payload changes for each charger.
+
 ## 0.24.1
 
 - Restore a known 0 A pause immediately on MQTT reconnect, before announcing

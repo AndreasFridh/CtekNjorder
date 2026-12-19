@@ -213,6 +213,24 @@ final price would be wrong for every session that spans a change.
 Energy comes from the charger's own lifetime meter, so it is the charger's
 measurement rather than an estimate.
 
+## Raw MQTT topics
+
+Enable **Raw MQTT monitor** under **Settings → Configuration → Behaviour**,
+restart the add-on, then open **Settings → Raw MQTT topics**. Select a charger
+and filter by topic. **Latest by topic** shows the last message seen per topic;
+**Recent changes** shows recently observed payload changes, newest first. To
+check a physical plug transition, filter on `/update`, unplug and reconnect,
+and compare the timestamped payloads.
+
+The read-only monitor uses a separate connection and subscribes to `#` and
+`$SYS/#`. It can only see messages the broker exposes to those subscriptions,
+including retained messages when available. It does not publish, scan other
+hosts or access internal charger state. It keeps up to 256 topics and 120
+changes per charger in memory, previews up to 4 KiB per payload, and shows
+non-UTF-8 previews as base64. No raw payloads are written to disk. Topic names
+and payloads may contain private device identifiers; disable the monitor when
+finished and redact them before sharing.
+
 ## Charging sessions
 
 The **Sessions** tab lists every completed charging session and keeps them

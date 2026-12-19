@@ -64,6 +64,22 @@ class WebUI:
     async def activity(self, request):
         return web.json_response(self.service.activity.lines(), headers={"Cache-Control": "no-store"})
 
+    async def raw_mqtt(self, request):
+        # Unlike ordinary diagnostics, raw payloads stay behind Ingress even
+        # if the user enables the unrestricted API compatibility setting.
+        if request.remote not in LOOPBACK and request.remote != SUPERVISOR_IP:
+            return _json_error("Raw MQTT is only reachable through Home Assistant Ingress", 403)
+        monitors = self.service.mqtt_monitors
+        chargers = [{"id": c.id, "name": c.name} for c in self.service.clients if c.id in monitors]
+        key = request.query.get("charger")
+        if key is None and chargers:
+            key = chargers[0]["id"]
+        monitor = monitors.get(key) if key is not None else None
+        return web.json_response({
+            "enabled": bool(monitors), "chargers": chargers, "selected": key,
+            "data": monitor.snapshot() if monitor else None,
+        }, headers={"Cache-Control": "no-store"})
+
     async def history(self, request):
         try:
             minutes = max(1, min(int(request.query.get("minutes", 30)), 7 * 24 * 60))
@@ -208,6 +224,7 @@ class WebUI:
         app.router.add_get("/", self.index)
         app.router.add_get("/api/state", self.state)
         app.router.add_get("/api/activity", self.activity)
+        app.router.add_get("/api/raw-mqtt", self.raw_mqtt)
         app.router.add_get("/api/history", self.history)
         app.router.add_get("/api/sessions", self.sessions)
         app.router.add_get("/api/settings", self.get_settings)

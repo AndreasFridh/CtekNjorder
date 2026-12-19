@@ -22,6 +22,56 @@ def service(tmp_path, monkeypatch):
     return Service(opts)
 
 
+def test_raw_mqtt_endpoint_is_opt_in_and_restricted(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from app.mqtt_monitor import MqttMonitor
+    from app.web import WebUI
+
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.restrict_api = False
+    local = SimpleNamespace(remote="127.0.0.1", query={})
+    assert json.loads(asyncio.run(WebUI(svc).raw_mqtt(local)).text)["enabled"] is False
+    cid = svc.clients[0].id
+    monitor = MqttMonitor("127.0.0.1", 1, "", "")
+    svc.mqtt_monitors[cid] = monitor
+    response = asyncio.run(WebUI(svc).raw_mqtt(local))
+    assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads(response.text)["selected"] == cid
+    remote = SimpleNamespace(remote="192.0.2.1", query={})
+    assert asyncio.run(WebUI(svc).raw_mqtt(remote)).status == 403
+
+
+def test_raw_mqtt_keeps_unknown_topics_and_payload_changes(monkeypatch):
+    from types import SimpleNamespace
+    from app.mqtt_monitor import MqttMonitor
+
+    monitor = MqttMonitor("127.0.0.1", 1, "", "")
+    subscriptions = []
+    broker = SimpleNamespace(subscribe=lambda filters: (subscriptions.extend(filters) or 0, 1))
+    monitor._on_connect(broker, None, None, 0, None)
+    assert subscriptions == [("#", 0), ("$SYS/#", 0)]
+    monkeypatch.setattr(monitor, "MAX_PAYLOAD", 8)
+    monkeypatch.setattr(monitor, "MAX_TOPICS", 2)
+
+    def received(topic, payload, retained=False):
+        monitor._on_message(broker, None, SimpleNamespace(
+            topic=topic, payload=payload, retain=retained, qos=0))
+
+    received("undocumented/status", b"plugged", True)
+    received("undocumented/status", b"plugged")
+    received("undocumented/status", b"unplug")
+    received("$SYS/other", b"test")
+    received("binary", b"\xff" * 12)
+    snap = monitor.snapshot()
+    assert [r["topic"] for r in snap["topics"]] == ["$SYS/other", "binary"]
+    assert [r["payload"] for r in snap["changes"][:2]] == ["plugged", "unplug"]
+    assert snap["changes"][0]["retained"] is True
+    assert snap["topics"][-1]["encoding"] == "base64"
+    assert snap["topics"][-1]["truncated"] is True
+
+
 def test_meter_draw_uses_each_rotated_phase_before_the_lag_cutoff(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch)
     svc.opts.current_entities = ["a", "b", "c"]

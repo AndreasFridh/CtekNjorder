@@ -141,6 +141,9 @@ SPECS: tuple[Spec, ...] = (
          help="How often to measure the connection to each charger. A TCP "
               "connect to its MQTT port, not ICMP - it needs no extra "
               "privileges and tests the path charging actually uses."),
+    Spec("raw_mqtt", "Raw MQTT monitor", "bool", "Behaviour", restart=True,
+         help="Open a separate read-only connection to each charger broker. "
+              "Raw data may contain private device details. Disable after troubleshooting."),
     Spec("log_level", "Log level", "select", "Behaviour",
          choices=("trace", "debug", "info", "warning", "error")),
     Spec("restrict_api", "Restrict API to Ingress", "bool", "Behaviour",

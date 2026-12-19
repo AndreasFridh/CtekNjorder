@@ -48,6 +48,7 @@ from .costs import (
 from .ctek import CtekClient
 from .hass import HassClient
 from .netmon import LinkMonitor
+from .mqtt_monitor import MqttMonitor
 from .history import History
 from .optionspec import LIVE_KEYS
 from .protocol import PHASE_ROTATIONS, meter_for_hold, resend_needed
@@ -114,6 +115,11 @@ class Service:
             )
             for c in opts.active_chargers()
         ]
+
+        self.mqtt_monitors = {
+            c.id: MqttMonitor(c.host, c.port, opts.charger_username, opts.charger_password)
+            for c in self.clients if opts.raw_mqtt
+        }
 
         self.balancer = Balancer(
             BalancerConfig(
@@ -923,10 +929,20 @@ class Service:
             tasks.append(asyncio.create_task(self.ha_output_loop()))
             tasks.append(asyncio.create_task(self.meter_report_loop()))
         try:
+            for monitor in self.mqtt_monitors.values():
+                try:
+                    monitor.start()
+                except Exception:
+                    _LOG.exception("Could not start the raw MQTT monitor")
             await asyncio.gather(*tasks)
         finally:
             for t in tasks:
                 t.cancel()
+            for monitor in self.mqtt_monitors.values():
+                try:
+                    await asyncio.to_thread(monitor.stop)
+                except Exception:
+                    _LOG.exception("Could not stop the raw MQTT monitor")
             await self.web.stop()
             for client in self.clients:
                 client.stop()

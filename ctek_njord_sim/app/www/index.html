@@ -282,6 +282,19 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
 <!-- ============ SETTINGS ============ -->
 <section id="tab-set" class="hide">
   <div id="set-banner" role="status" aria-live="polite"></div>
+  <details class="card" id="raw-mqtt">
+    <summary>Raw MQTT topics</summary>
+    <p class="muted" id="raw-mqtt-status">Open to inspect the charger broker.</p>
+    <div id="raw-mqtt-controls" class="hide">
+      <label>Charger <select id="raw-mqtt-charger"></select></label>
+      <label>View <select id="raw-mqtt-mode">
+        <option value="topics">Latest by topic</option>
+        <option value="changes">Recent changes</option>
+      </select></label>
+      <label>Filter topics <input id="raw-mqtt-filter" type="search" placeholder="e.g. /update"></label>
+      <pre id="raw-mqtt-data" style="max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+    </div>
+  </details>
   <div class="card">
     <h2>Live charger log</h2>
     <p class="muted" id="activity-status">Loading recent activity…</p>
@@ -1055,6 +1068,58 @@ async function tickActivity() {
     activityPending = false;
   }
 }
+let mqttPending = false, mqttData = null;
+function renderRawMqtt() {
+  const mode = $('#raw-mqtt-mode').value;
+  const filter = $('#raw-mqtt-filter').value.trim().toLowerCase();
+  const rows = mqttData?.[mode] || [];
+  const ordered = mode === 'changes' ? [...rows].reverse() :
+    [...rows].sort((a, b) => a.topic.localeCompare(b.topic));
+  const text = ordered.filter(r => r.topic.toLowerCase().includes(filter)).map(r =>
+    `${r.ts}  ${r.topic}\n${r.bytes} bytes · ${r.encoding} · QoS ${r.qos}` +
+    `${r.retained ? ' · retained' : ''}${r.truncated ? ' · preview truncated' : ''}\n` +
+    (r.payload || '(empty payload)')).join('\n\n');
+  const box = $('#raw-mqtt-data');
+  const shown = text || 'No matching messages yet.';
+  if (box.textContent !== shown) box.textContent = shown;
+}
+async function tickRawMqtt() {
+  if (mqttPending || document.hidden || !$('#raw-mqtt').open ||
+      $('#tab-set').classList.contains('hide')) return;
+  mqttPending = true;
+  const picker = $('#raw-mqtt-charger');
+  const selected = picker.value;
+  try {
+    const query = selected ? '?charger=' + encodeURIComponent(selected) : '';
+    const r = await fetch('./api/raw-mqtt' + query, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const result = await r.json();
+    if (picker.value !== selected) return;
+    $('#raw-mqtt-controls').classList.toggle('hide', !result.enabled);
+    if (result.enabled && !picker.options.length) {
+      picker.replaceChildren(...result.chargers.map(c => new Option(c.name, c.id)));
+      picker.value = result.selected;
+    }
+    mqttData = result.data;
+    $('#raw-mqtt-status').textContent = result.enabled
+      ? `${mqttData?.status || 'No charger selected'} · timestamps in UTC · read-only`
+      : 'Enable Raw MQTT monitor in Configuration below, then restart the add-on.';
+    renderRawMqtt();
+  } catch (e) {
+    $('#raw-mqtt-status').textContent = `Raw MQTT unavailable (${e.message})`;
+  } finally {
+    mqttPending = false;
+  }
+}
+$('#raw-mqtt').addEventListener('toggle', tickRawMqtt);
+$('#raw-mqtt-charger').addEventListener('change', () => {
+  mqttData = null;
+  renderRawMqtt();
+  tickRawMqtt();
+});
+$('#raw-mqtt-mode').addEventListener('change', renderRawMqtt);
+$('#raw-mqtt-filter').addEventListener('input', renderRawMqtt);
+setInterval(tickRawMqtt, 2000);
 let missed = 0;
 async function tick() {
   try {

@@ -59,6 +59,7 @@ class Options:
 
     dry_run: bool = True
     restrict_api: bool = True
+    raw_mqtt: bool = False
     log_level: str = "info"
 
     @classmethod
