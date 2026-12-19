@@ -71,6 +71,12 @@ copies back-to-back, followed in several cycles by a `0` within 100 ms with
 no matching add-on pause request. The timing suggests a meter-triggered
 response but does not identify the publisher. The add-on now spaces the
 copies without delaying the primary reading or any current command.
+On 0.30.2 the stops persisted: multiple unmatched `0` messages arrived
+5–131 ms after `sma/meterdata`, **before** the delayed `nga` copy, even with
+all reported phases at or below 9.3 A. The maintainer confirmed no physical
+Nanogrid Air was installed. This rules out back-to-back copies as a necessary
+trigger and makes charger-local handling the leading hypothesis, but the
+broker exposed no client-count topic or publisher identity.
 
 **`ctek/client/{CB}/sma/adapterinfo`** and **`ctek/nga/{CB}/adapterinfo`** — retained
 ```json

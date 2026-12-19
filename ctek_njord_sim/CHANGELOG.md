@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.3
+
+- Documented live evidence of stop commands arriving after the primary meter
+  message, before the second copy and without a physical Nanogrid Air.
+  Charging behavior is unchanged.
+
 ## 0.30.2
 
 - Match the original Nanogrid Air's spacing between the two meter topic
