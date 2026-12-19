@@ -220,7 +220,7 @@ class Service:
         return [self.hass.updated_at.get(e, 0.0) - lag for e in self.opts.current_entities]
 
     def _meter_draw(self, client: CtekClient, state: dict, samples: list[float],
-                    wall: float) -> list[float]:
+                    wall: float, *, lookback: float = 0.0) -> list[float]:
         draw = []
         for phase, stamp in enumerate(samples):
             eid = self.opts.current_entities[phase]
@@ -228,7 +228,8 @@ class Service:
                 # A quiet value is usable, but old charger draw is not credit.
                 draw.append(0.0)
                 continue
-            raw = client.state.current_at(stamp)
+            raw = (client.state.minimum_draw(stamp - lookback, stamp) if lookback
+                   else client.state.current_at(stamp))
             mapped = self._to_meter_phases(raw, state["phase_rotation"])
             amps = mapped[phase]
             draw.append(max(0.0, amps) if math.isfinite(amps) else 0.0)
@@ -292,6 +293,7 @@ class Service:
 
             limit = opts.main_fuse - opts.safety_margin
             total_car = [0.0] * 3
+            certain_car = [0.0] * 3
             self.last_baseline = None
             room = [0.0] * 3
             if current and problem is None:
@@ -299,6 +301,9 @@ class Service:
                 for client in bound:
                     draw = self._meter_draw(client, states[client.id], samples, wall)
                     total_car = [a + b for a, b in zip(total_car, draw)]
+                    certain = self._meter_draw(client, states[client.id], samples, wall,
+                                               lookback=self.meter_cadence.period)
+                    certain_car = [a + b for a, b in zip(certain_car, certain)]
                 self.last_baseline = [max(0.0, m - ev) for m, ev in zip(current, total_car)]
                 room = [max(0.0, limit - load) for load in self.last_baseline]
                 self.last_step_at = wall
@@ -326,6 +331,17 @@ class Service:
                 ))
 
             self.last_demands = {d.id: d for d in demands}
+            if current and problem is None:
+                # A changing EV draw can make an older meter value look too low.
+                # Keep an existing budget if it fits the aligned estimate, but
+                # don't expand it using EV amps that may not be in the reading.
+                offered = [sum(self.allocation.get(d.id, 0) for d in demands if p in d.phases)
+                           for p in range(3)]
+                certain_room = [max(0.0, limit - max(0.0, m - ev))
+                                for m, ev in zip(current, certain_car)]
+                room = [min(nominal, previous if meter > limit else max(previous, conservative))
+                        for meter, nominal, previous, conservative
+                        in zip(current, room, offered, certain_room)]
             permitted = self.charging_permitted()
             allocation = allocate(room, demands, strategy=opts.allocation_strategy,
                                   total_cap=None if permitted else 0.0)

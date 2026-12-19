@@ -288,8 +288,12 @@ each phase's budget without spending it twice.
 
 - The EV reading comes from charger history at or before the estimated meter
   sample time (`max(10, meter_lag)` seconds before the report). The delay is
-  used to match readings, not to hold a decision. Missing or stale charger
-  telemetry gets no credit in the subtraction.
+  used to match readings, not to hold a decision. To increase the budget on a
+  phase, the controller credits only the lowest EV draw over one reporting
+  interval ending at the estimated sample. This prevents a recent ramp from
+  being subtracted from a reading that may predate it. A phase that reports
+  above the limit cannot get a budget increase. Cuts still use the aligned
+  estimate immediately. Missing or stale telemetry gets no EV credit.
 - Offers are rounded down and capped by the charger's own fuse rating and
   configured maximum. If the budget does not reach its legal minimum, the
   charger gets 0 A. The charge-enable switch can also force 0 A.

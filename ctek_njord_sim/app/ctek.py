@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -66,6 +67,19 @@ class ChargerState:
             for stamp, draw in reversed(self.history):
                 if stamp <= when:
                     return list(draw)
+        return [0.0, 0.0, 0.0]
+
+    def minimum_draw(self, start: float, end: float) -> list[float]:
+        """Credit only the draw present throughout a meter sample window."""
+        with self._lock:
+            low = None
+            for stamp, draw in reversed(self.history):
+                if stamp > end:
+                    continue
+                values = [a if math.isfinite(a) and a > 0 else 0.0 for a in draw]
+                low = values if low is None else [min(a, b) for a, b in zip(low, values)]
+                if stamp <= start:
+                    return low
         return [0.0, 0.0, 0.0]
 
     def snapshot(self) -> dict:

@@ -1,4 +1,4 @@
-"""Estimate the meter reporting cadence for the dashboard."""
+"""Estimate the meter reporting cadence from observed report times."""
 from __future__ import annotations
 
 import statistics
@@ -11,8 +11,8 @@ class MeterCadence:
     Home Assistant only sends an event when a value changes, so intervals
     between arrivals are an upper bound on the meter's period, never a lower
     one. The median of recent gaps is therefore a fair estimate while anything
-    is moving, and a steady house simply keeps the last estimate. Cadence is diagnostic
-    only; it does not delay charging decisions.
+    is moving. The estimate bounds the draw lookback for budget increases;
+    it does not delay reductions.
     """
 
     DEFAULT = 10.0        # a P1 meter's usual period, until we have measured

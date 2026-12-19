@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0
+
+- Prevent delayed meter readings from giving back amps based on a recent EV
+  ramp. Budget increases credit only EV draw present across the sample window;
+  reductions still use the aligned estimate immediately.
+
 ## 0.28.4
 
 - Send real meter data before the first positive charging command after a pause,

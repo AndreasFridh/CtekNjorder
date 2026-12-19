@@ -246,6 +246,54 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
         assert events[1][1] == 7
 
 
+def test_delayed_low_reading_does_not_credit_a_recent_ev_ramp(tmp_path, monkeypatch):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from app import main
+
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.connected = True
+    client = svc.clients[0]
+    client.connected.set()
+    client.topics = object()
+    client.state.updated_at = time.time()
+    cid = client.id
+    svc.allocation[cid] = svc._published[cid] = 7
+    svc._last_control = 999.0
+    sent = []
+    client.publish_setpoint = sent.append
+    client.publish_meter_data = lambda *_: None
+    clock = [1000.0]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+    client.state.history.extend([(980.0, [0.0] * 3), (990.0, [7.0] * 3)])
+
+    class Done(Exception):
+        pass
+
+    async def tick(_):
+        if clock[0] == 1002:
+            raise Done
+        # First report is really from before the ramp. Then real house load rises.
+        value = 9.0 if clock[0] == 1000 else 17.1
+        for eid in svc.opts.current_entities:
+            svc.hass.values[eid] = value
+            svc.hass.raw[eid] = str(value)
+            svc.hass.updated_at[eid] = clock[0]
+        clock[0] += 1
+
+    loop = SimpleNamespace(time=lambda: clock[0])
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
+    try:
+        asyncio.run(svc.control_loop())
+    except Done:
+        pass
+    assert sent == [0], "do not raise against the delayed low report; pause on the overload"
+
+
 def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch)
     svc.opts.main_fuse = 16
