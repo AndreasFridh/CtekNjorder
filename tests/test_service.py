@@ -112,9 +112,33 @@ def test_meter_draw_uses_each_rotated_phase_before_the_lag_cutoff(tmp_path, monk
     state = {"phase_rotation": "STR", "age": 0}
     for lag in (0, 5, 10):
         svc.opts.meter_lag = lag
-        assert svc._meter_draw(client, state, svc._meter_samples()) == [3, 4, 0]
+        assert svc._meter_draw(client, state, svc._meter_samples(), 120) == [3, 4, 0]
     svc.opts.meter_lag = 20
-    assert svc._meter_draw(client, state, svc._meter_samples()) == [0, 1, 0]
+    assert svc._meter_draw(client, state, svc._meter_samples(), 120) == [0, 1, 0]
+
+
+def test_confirmed_quiet_phase_is_usable_without_crediting_old_ev_draw(tmp_path, monkeypatch):
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.entity_ids = svc.opts.current_entities
+    svc.hass.connected = True
+    svc.hass.values.update(a=9.0, b=2.0, c=3.0)
+    svc.hass.raw.update(a="9.0", b="2.0", c="3.0")
+    svc.hass.updated_at.update(a=100, b=200, c=200)
+    current = svc.house_current()
+    assert svc._reading_problem(current, 200).startswith("L1")
+    from types import SimpleNamespace
+    from app import hass
+
+    monkeypatch.setattr(hass, "time", SimpleNamespace(time=lambda: 200.0))
+    svc.hass.confirm_report("a", {"state": "9"})
+    assert svc._reading_problem(current, 200) is None
+    assert svc._reading_problem(current, 231).startswith("L1")
+    assert svc.hass.updated_at["a"] == 100
+    client = svc.clients[0]
+    client.state.history.append((90, [6, 0, 0]))
+    assert svc._meter_draw(client, {"phase_rotation": "RST", "age": 0},
+                           svc._meter_samples(), 200) == [0, 0, 0]
 
 
 def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monkeypatch):
@@ -172,7 +196,7 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
         pass
     expected = [10] * 2 + [7] * 23 + [0] + [7] * 35 + [0] * 9 + [7] * 2
     assert [offer for offer, _ in observed] == expected
-    assert 'L2 meter report is stale' in observed[61][1]
+    assert 'L2 meter value has not been confirmed' in observed[61][1]
     assert any(offer == 0 and min(current) >= 100 for offer, current in mirrored)
     assert any(offer == 7 and min(current) < 100 for offer, current in mirrored)
 

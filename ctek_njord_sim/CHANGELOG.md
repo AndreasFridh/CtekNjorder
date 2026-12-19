@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.1
+
+- Keep unchanged phase values usable when Home Assistant confirms them, without
+  rewriting their measurement timestamps or subtracting old EV draw.
+
 ## 0.28.0
 
 - Compute each phase's EV budget directly from the fuse limit minus other

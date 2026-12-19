@@ -105,7 +105,8 @@ SPECS: tuple[Spec, ...] = (
               "control - and block the Nanogrid Air first."),
     Spec("stale_timeout", "Stale timeout", "int", "Behaviour",
          min=5, max=600, unit="s",
-         help="How old readings may get before falling back."),
+         help="Pause if a phase has neither reported nor been confirmed by "
+              "Home Assistant for this long. Separate from the meter lag."),
     Spec("control_interval", "Setpoint heartbeat", "float", "Behaviour",
          min=1, max=60, step=1, unit="s", advanced=True,
          help="How often the setpoint is republished even when unchanged."),

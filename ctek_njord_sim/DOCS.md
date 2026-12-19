@@ -293,8 +293,11 @@ each phase's budget without spending it twice.
 - Offers are rounded down and capped by the charger's own fuse rating and
   configured maximum. If the budget does not reach its legal minimum, the
   charger gets 0 A. The charge-enable switch can also force 0 A.
-- Stale, missing or invalid meter data commands 0 A; reconnecting Home
-  Assistant alone does not make an old report fresh. A change the meter has
+- Missing, invalid or unconfirmed meter data commands 0 A. A valid unchanged
+  phase value can be confirmed by Home Assistant without advancing its meter
+  timestamp. Once that timestamp is too old, no EV draw is credited for that
+  phase. This distinguishes an unreadable entity from a quiet one, but cannot
+  detect an integration that continues to return a frozen numeric value. A change the meter has
   not reported cannot be detected yet. Keep a suitable safety margin and set
   **Meter lag floor** higher if the readings arrive more than 10 seconds late.
 - **Total allowed** is the command, not proof the car is drawing current.
@@ -315,7 +318,7 @@ each phase's budget without spending it twice.
 | `current_entities` | — | **Required.** Three entity IDs, amps, one per phase. |
 | `voltage_entities` | — | Optional. Defaults to 230 V per phase. |
 | `power_in_entity` / `power_out_entity` | — | Optional. Derived if unset. |
-| `stale_timeout` | `30` | Seconds before readings count as stale. |
+| `stale_timeout` | `30` | Seconds without a report or confirmation of a valid unchanged value before charging pauses. |
 | `meter_lag` | `0` | Estimated measurement delay in seconds. Values 0–10 use 10 s; increase for slower feeds. |
 | `control_interval` | `15` | Setpoint heartbeat, seconds. |
 | `meter_interval` | `10` | Meter data cadence, seconds. |

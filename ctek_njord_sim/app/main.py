@@ -209,8 +209,10 @@ class Service:
         if self.hass.feed_age(self.opts.current_entities) > 0:
             return "meter data unavailable"
         for p, eid in enumerate(self.opts.current_entities):
-            if wall - self.hass.updated_at.get(eid, 0.0) > self.opts.stale_timeout:
-                return f"L{p + 1} meter report is stale"
+            last_seen = max(self.hass.updated_at.get(eid, 0.0),
+                            self.hass.confirmed_at.get(eid, 0.0))
+            if wall - last_seen > self.opts.stale_timeout:
+                return f"L{p + 1} meter value has not been confirmed by Home Assistant"
         return None
 
     def _meter_samples(self) -> list[float]:
@@ -218,9 +220,15 @@ class Service:
         lag = max(MIN_METER_LAG, self.opts.meter_lag)
         return [self.hass.updated_at.get(e, 0.0) - lag for e in self.opts.current_entities]
 
-    def _meter_draw(self, client: CtekClient, state: dict, samples: list[float]) -> list[float]:
+    def _meter_draw(self, client: CtekClient, state: dict, samples: list[float],
+                    wall: float) -> list[float]:
         draw = []
         for phase, stamp in enumerate(samples):
+            eid = self.opts.current_entities[phase]
+            if wall - self.hass.updated_at.get(eid, 0.0) > self.opts.stale_timeout:
+                # A quiet value is usable, but old charger draw is not credit.
+                draw.append(0.0)
+                continue
             raw = client.state.current_at(stamp)
             mapped = self._to_meter_phases(raw, state["phase_rotation"])
             amps = mapped[phase]
@@ -291,7 +299,7 @@ class Service:
             if current and problem is None:
                 samples = self._meter_samples()
                 for client in bound:
-                    draw = self._meter_draw(client, states[client.id], samples)
+                    draw = self._meter_draw(client, states[client.id], samples, wall)
                     total_car = [a + b for a, b in zip(total_car, draw)]
                 self.last_baseline = [max(0.0, m - ev) for m, ev in zip(current, total_car)]
                 room = [max(0.0, limit - load) for load in self.last_baseline]

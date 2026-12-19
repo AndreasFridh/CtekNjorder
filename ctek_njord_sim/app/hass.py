@@ -48,6 +48,7 @@ class HassClient:
         # not a number and would otherwise be thrown away.
         self.raw: dict[str, str] = {}
         self.updated_at: dict[str, float] = {}
+        self.confirmed_at: dict[str, float] = {}
         self.connected = False
         self.disconnected_since: float | None = time.time()
         self.units: dict[str, str] = {}
@@ -119,10 +120,15 @@ class HassClient:
     def confirm_report(self, entity_id: str, state: dict) -> None:
         """Recover a quiet or missed update without overwriting newer events."""
         stamp = self._report_time(state)
-        if (self.connected and entity_id in self.entity_ids and stamp is not None
-                and stamp > self.updated_at.get(entity_id, 0.0) and "state" in state):
-            self._record(entity_id, state["state"])
+        if not self.connected or entity_id not in self.entity_ids or "state" not in state:
+            return
+        value = state["state"]
+        if stamp is not None and stamp > self.updated_at.get(entity_id, 0.0):
+            self._record(entity_id, value)
             self.updated_at[entity_id] = stamp
+        elif _as_float(value) is not None and _as_float(value) == _as_float(self.raw.get(entity_id)):
+            # HA still has the same value, but its measurement time did not move.
+            self.confirmed_at[entity_id] = time.time()
 
     def _record_state(self, eid: str, state: dict) -> None:
         if eid not in self.entity_ids:
