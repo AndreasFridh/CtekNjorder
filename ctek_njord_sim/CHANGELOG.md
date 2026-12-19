@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.27.1
+
+- Updated the MQTT labels for State 3 (plugged in, waiting for the charger or
+  charging) and State 4 (plugged in, paused by the car). No control or session
+  tracking changes.
+
 ## 0.27.0
 
 - Repeated identical foreign setpoints and overrides no longer flood the live

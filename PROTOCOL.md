@@ -244,14 +244,15 @@ then throttle against the wrong phase. `PrimaryPhase: 1` and
    step with our meterdata, not with our commands. See the note under the
    control topic above.
 3. **`State` enum.** Field report (2026-09, add-on 0.17.2, car plugged in)
-   saw five values. Meanings are inferred, not confirmed:
+   saw five values. States 3 and 4 use the maintainer's December 2026
+   interpretation; other labels reflect the observations below:
 
    | `State` | Seen when |
    |---|---|
    | `1` | Mock charger only - not yet seen on hardware |
    | `2` | Charging; also ~0.5 A while a car wakes and starts |
-   | `3` | Brief (~1-5 s) step between `2` and `4` as charging is cut |
-   | `4` | Paused at 0 A with the car still plugged in |
+   | `3` | Plugged in, waiting for the charger or charging |
+   | `4` | Plugged in, paused by the car |
    | `8` | On connect, car plugged in, nothing drawn - after a long pause |
 
    The sequence `2 → 3 → 4 → 2` repeated every ~15 s while two controllers

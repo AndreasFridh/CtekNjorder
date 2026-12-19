@@ -1072,8 +1072,8 @@ async function tickActivity() {
 }
 let mqttPending = false, mqttData = null;
 const mqttExpanded = new Map();
-const mqttState = {2: 'Charging / waking', 3: 'Pause transition (observed)',
-  4: 'Paused while plugged in (observed)', 8: 'Plugged in after a long pause (observed)'};
+const mqttState = {2: 'Charging / waking', 3: 'Plugged in: waiting for charger or charging',
+  4: 'Plugged in: paused by car', 8: 'Plugged in after a long pause (observed)'};
 function mqttText(tag, text, parent, cls) {
   const el = document.createElement(tag);
   el.textContent = text;
