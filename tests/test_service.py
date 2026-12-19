@@ -117,7 +117,7 @@ def test_meter_draw_uses_each_rotated_phase_before_the_lag_cutoff(tmp_path, monk
     assert svc._meter_draw(client, state, svc._meter_samples()) == [0, 1, 0]
 
 
-def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch):
+def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monkeypatch):
     import asyncio
     import time
     from types import SimpleNamespace
@@ -128,16 +128,17 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
     svc.opts.safety_margin = 0
     svc.opts.current_entities = ["a", "b", "c"]
     svc.hass.connected = True
+    svc.opts.meter_interval = 1
     client = svc.clients[0]
     client.connected.set()
     client.topics = object()
+    client.state.fuse_rating = 10
     sent = []
     client.publish_setpoint = sent.append
     mirrored = []
     client.publish_meter_data = lambda current, *_: mirrored.append((sent[-1], current))
     clock = [1000.0]
     monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-    client.state.updated_at = time.time()
     observed = []
 
     class Done(Exception):
@@ -147,18 +148,21 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
         if sent:
             observed.append((svc.allocation[client.id], svc.alloc_reason))
         t = int(clock[0] - 1000)
-        if t > 150:
+        if t == 72:
             raise Done
         clock[0] += 1
-        draw = svc.allocation[client.id]
-        client.state.current = [draw] * 3
+        # The car follows commands immediately; the meter sees it 10 s later.
+        client.state.current = [svc.allocation[client.id]] * 3
+        client.state.updated_at = time.time()
         client.state.history.append((clock[0], client.state.current))
         delayed = client.state.current_at(clock[0] - 10)[0]
-        for eid, load in zip(svc.opts.current_entities, [7.4, 10.1 if t == 25 else 9.5, 7.9]):
+        other = 10.1 if t == 25 else (2.0 if t < 2 else 9.0)
+        for eid, load in zip(svc.opts.current_entities, [1.0, other, 1.0]):
+            if eid == "b" and 31 <= t < 70:
+                continue
             svc.hass.values[eid] = load + delayed
             svc.hass.raw[eid] = str(load + delayed)
-            if eid != "b" or not 80 <= t < 120:
-                svc.hass.updated_at[eid] = clock[0]
+            svc.hass.updated_at[eid] = clock[0]
 
     loop = SimpleNamespace(time=lambda: clock[0])
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
@@ -166,73 +170,18 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
         asyncio.run(svc.control_loop())
     except Done:
         pass
-    assert all(a == 6 for a, _ in observed[:25])
-    assert all(a == 0 for a, _ in observed[25:115])
-    assert 'restart hold' in observed[100][1]
-    assert all(a == 0 and 'L2 last report' in reason for a, reason in observed[115:120])
-    assert all(a == 6 for a, _ in observed[120:])
-    assert set(sent) == {0, 6}
-    assert any(offer == 0 for offer, _ in mirrored)
-    assert any(offer == 6 for offer, _ in mirrored)
-    assert all((min(current) >= 100) == (offer == 0) for offer, current in mirrored)
+    expected = [10] * 2 + [7] * 23 + [0] + [7] * 35 + [0] * 9 + [7] * 2
+    assert [offer for offer, _ in observed] == expected
+    assert 'L2 meter report is stale' in observed[61][1]
+    assert any(offer == 0 and min(current) >= 100 for offer, current in mirrored)
+    assert any(offer == 7 and min(current) < 100 for offer, current in mirrored)
 
 
-def test_minimum_does_not_wait_for_the_next_paced_regulator_step(tmp_path, monkeypatch):
-    import asyncio
-    from types import SimpleNamespace
-    from app import main
-
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.connected = True
-    svc.hass.entity_ids = svc.opts.current_entities
-    client = svc.clients[0]
-    client.connected.set()
-    client.topics = object()
-    sent = []
-    client.publish_setpoint = sent.append
-    client.publish_meter_data = lambda *args: None
-    clock = [1000.0]
-    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-    # A step just ran with too much house load. Recent quiet-phase gaps pace
-    # the next correction, but must not delay recognizing the legal minimum.
-    svc.regulator.aligned_step(clock[0], [12.0] * 3, 16, [0.0] * 3, 16, 6)
-    svc.regulator.note_reading(880.0)
-    svc.regulator.note_reading(1000.0)
-
-    class Done(Exception):
-        pass
-
-    async def tick(_):
-        clock[0] += 1
-        if clock[0] > 1045:
-            raise Done
-        if clock[0] % 10 == 1:
-            newest = 9.5 if clock[0] > 1001 else 11.0
-            for eid in svc.opts.current_entities:
-                svc.hass.values[eid] = newest
-                svc.hass.raw[eid] = str(newest)
-                svc.hass.updated_at[eid] = clock[0]
-        if clock[0] <= 1041:
-            assert 6 not in sent
-
-    loop = SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert sent[-1] == 6
-
-
-def test_card_headroom_uses_latest_load_not_old_regulator_spare(tmp_path, monkeypatch):
+def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch)
     svc.opts.main_fuse = 16
     svc.opts.safety_margin = 0
     svc.hass.connected = True
-    svc.regulator.spare = [10] * 3
     svc.last_baseline = [0.7, 10.6, 0.2]
     assert svc.snapshot()["chargers"][0]["available"] == 0
     svc.last_baseline[1] = 9.5

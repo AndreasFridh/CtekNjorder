@@ -70,6 +70,14 @@ def test_an_entity_we_have_never_seen_is_stale():
     assert c.feed_age(PHASES) == float("inf")
 
 
+def test_invalid_meter_report_cannot_refresh_cached_current():
+    c = connected_client()
+    for value in ("nan", "inf", "not a number"):
+        c._record(PHASES[0], value)
+        assert c.value(PHASES[0]) == 4.0
+        assert c.feed_age(PHASES) == float("inf")
+
+
 def test_a_partial_set_is_stale():
     """Two of three phases is not a usable picture of the house."""
     c = HassClient(PHASES)

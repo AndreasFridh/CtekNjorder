@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.28.0
+
+- Compute each phase's EV budget directly from the fuse limit minus other
+  load (meter current minus time-aligned EV draw). Apply it on the next tick
+  without a ramp, raise delay, dwell or restart hold.
+- Pause immediately when meter data is stale, missing or invalid. Legacy
+  timing and fallback options remain accepted for existing installations but
+  no longer affect charging.
+
 ## 0.27.3
 
 - Recover missed meter updates from Home Assistant using report timestamps.

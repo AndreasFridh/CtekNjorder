@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import signal
 import sys
@@ -36,10 +37,10 @@ import unicodedata
 
 from .activity import ChargingActivity
 from .allocator import (
-    ChargerDemand, DemandTracker, allocate, apply_dwell,
+    ChargerDemand, DemandTracker, allocate,
 )
 from .balancer import (
-    Balancer, BalancerConfig, car_draw_for_baseline,
+    Decision, car_draw_for_baseline,
 )
 from .config import Options
 from .costs import (
@@ -51,7 +52,7 @@ from .netmon import LinkMonitor
 from .history import History
 from .optionspec import LIVE_KEYS
 from .protocol import PHASE_ROTATIONS, meter_for_hold, resend_needed
-from .regulator import Regulator
+from .regulator import MeterCadence
 from .sessions import SessionLog
 from .web import WebUI
 from . import supervisor
@@ -68,8 +69,7 @@ LOW_PRICE_ENTITY = "binary_sensor.ctek_njorder_charging_low_price"
 # state is re-posted on this interval even when nothing has changed.
 HA_REFRESH = 60.0
 
-# Seconds a charger holds its setpoint before a one-amp nudge is applied.
-ALLOC_DWELL = 20.0
+MIN_METER_LAG = 10.0
 
 
 def setup_logging(level: str) -> None:
@@ -111,33 +111,20 @@ class Service:
             for c in opts.active_chargers()
         ]
 
-        self.balancer = Balancer(
-            BalancerConfig(
-                main_fuse=opts.main_fuse,
-                max_charge_current=opts.max_charge_current,
-                safety_margin=opts.safety_margin,
-                # The summed car draw is already expressed in meter phases,
-                # because rotation is applied per charger before summing.
-                phase_rotation="RST",
-                raise_delay=opts.raise_delay,
-                stale_timeout=opts.stale_timeout,
-                fallback_current=opts.fallback_current,
-                settle_window=opts.settle_window,
-                settle_tolerance=opts.settle_tolerance,
-            )
-        )
         self.demand = DemandTracker()
         self.session_log = SessionLog()
         self.costs = CostTracker(on_complete=self._record_session)
         self.links = LinkMonitor()
-        self.regulator = Regulator()
+        self.meter_cadence = MeterCadence()
+        self._last_meter_report: float | None = None
+        self._aggregate_ceiling = 0
+        self._minimum = 6
         self.web = WebUI(self)
         self.history = History()
 
         self.allocation: dict[str, int] = {c.id: 0 for c in self.clients}
         self.last_demands: dict = {}
         self._alloc_changed_at: dict[str, float] = {}
-        self._alloc_stopped_at: dict[str, float] = {}
         self.alloc_reason = "starting up"
         self.over_fuse = 0.0
         self.permitted = True
@@ -214,9 +201,21 @@ class Service:
                 out[meter_phase] += current[station_phase]
         return out
 
+    def _reading_problem(self, current: list[float] | None, wall: float) -> str | None:
+        if not self.hass.connected:
+            return "Home Assistant disconnected"
+        if current is None or len(current) != 3 or not all(map(math.isfinite, current)):
+            return "missing or invalid meter readings"
+        if self.hass.feed_age(self.opts.current_entities) > 0:
+            return "meter data unavailable"
+        for p, eid in enumerate(self.opts.current_entities):
+            if wall - self.hass.updated_at.get(eid, 0.0) > self.opts.stale_timeout:
+                return f"L{p + 1} meter report is stale"
+        return None
+
     def _meter_samples(self) -> list[float]:
         """Estimated acquisition times, independent of the reporting cadence."""
-        lag = max(Regulator.LAG_FLOOR, self.opts.meter_lag)
+        lag = max(MIN_METER_LAG, self.opts.meter_lag)
         return [self.hass.updated_at.get(e, 0.0) - lag for e in self.opts.current_entities]
 
     def _meter_draw(self, client: CtekClient, state: dict, samples: list[float]) -> list[float]:
@@ -224,7 +223,8 @@ class Service:
         for phase, stamp in enumerate(samples):
             raw = client.state.current_at(stamp)
             mapped = self._to_meter_phases(raw, state["phase_rotation"])
-            draw.append(mapped[phase])
+            amps = mapped[phase]
+            draw.append(max(0.0, amps) if math.isfinite(amps) else 0.0)
         return car_draw_for_baseline(draw, state["age"], self.opts.stale_timeout)
 
     def _phases_of(self, state: dict) -> tuple[int, ...]:
@@ -276,90 +276,30 @@ class Service:
 
             current = self.house_current()
             self.last_house = current
-            age = self.hass.feed_age(opts.current_entities)
+            problem = self._reading_problem(current, wall)
             house_ts = self.hass.reading_ts(opts.current_entities)
-            samples = self._meter_samples()
+            if house_ts is not None and (self._last_meter_report is None or
+                                         house_ts > self._last_meter_report):
+                self.meter_cadence.observe(house_ts)
+                self._last_meter_report = house_ts
 
-            total_car = [0.0, 0.0, 0.0]
-            for client in bound:
-                mapped = self._meter_draw(client, states[client.id], samples)
-                for p in range(3):
-                    total_car[p] += mapped[p]
-
-            # How much may EV charging take in total? Cold start, the raise
-            # delay and the stale-data fallback all apply to this one number.
-            self.balancer.cfg.min_allowed_current = min(
-                (states[c.id]["min_allowed_current"] or 6) for c in bound
-            )
-            aggregate_ceiling = sum(self._ceiling_for(states[c.id]) for c in bound)
-            self.balancer.cfg.max_charge_current = aggregate_ceiling
-            self.balancer.cfg.charger_fuse_rating = aggregate_ceiling
-
-            used_phases: set[int] = set()
-            for client in bound:
-                used_phases.update(self._phases_of(states[client.id]))
-            ev_uses = [1 if p in used_phases else 0 for p in range(3)]
-
-            # What the meter must stay under, and what the cars are taking.
             limit = opts.main_fuse - opts.safety_margin
-            ceiling = float(aggregate_ceiling)
-
-            # Cadence paces the regulator. Actual report times gate increases
-            # separately, after the budget has been split among chargers.
-            if house_ts:
-                self.regulator.note_reading(house_ts)
-            settled_since = max(
-                (self._alloc_changed_at.get(c.id, -1e9) for c in bound),
-                default=-1e9,
-            )
-            ready = self.regulator.ready(now, settled_since, opts.meter_lag)
-
-            if current and ready and age <= opts.stale_timeout:
-                allowed = self.regulator.aligned_step(
-                    now, current, limit, total_car, ceiling,
-                    self.balancer.cfg.min_allowed_current)
+            total_car = [0.0] * 3
+            self.last_baseline = None
+            room = [0.0] * 3
+            self.over_fuse = 0.0
+            if current and problem is None:
+                samples = self._meter_samples()
+                for client in bound:
+                    draw = self._meter_draw(client, states[client.id], samples)
+                    total_car = [a + b for a, b in zip(total_car, draw)]
+                self.last_baseline = [max(0.0, m - ev) for m, ev in zip(current, total_car)]
+                room = [max(0.0, limit - load) for load in self.last_baseline]
+                self.over_fuse = max(0.0, max(current) - limit)
                 self.last_step_at = wall
-                # The one line that explains any setpoint this thing chooses.
-                _LOG.debug(
-                    "regulator: meter=%s limit=%.1f cars=%s -> allowed=%s "
-                    "(meter reports every %.1fs)",
-                    [round(c, 1) for c in current], limit,
-                    [round(c, 1) for c in total_car],
-                    [round(a, 1) for a in allowed],
-                    self.regulator.cadence.period,
-                )
-            else:
-                # The reading in hand predates the last change, or the last
-                # correction has not had time to show up yet. Correcting against
-                # a reading taken before the change is what started the cycling.
-                allowed = self.regulator.hold()
+                _LOG.debug("balance: meter=%s ev=%s other=%s room=%s",
+                           current, total_car, self.last_baseline, room)
 
-            capacity = []
-            if current:
-                # Apply cuts before the raise timer as well as at allocation:
-                # recovering from a short dip must still wait out raise_delay.
-                capacity = [max(0.0, limit - current[p] + total_car[p]) for p in range(3)]
-                minimum = self.balancer.cfg.min_allowed_current
-                # Restart at minimum without waiting for a paced ramp step.
-                # The raise timer, report freshness and restart hold still apply.
-                floor = minimum if not any(self.allocation.values()) else 0
-                allowed = [min(max(a, floor), b, ceiling) for a, b in zip(allowed, capacity)]
-            self.last_baseline = (
-                [max(0.0, current[p] - total_car[p]) for p in range(3)]
-                if current else None
-            )
-
-            decision = self.balancer.from_headroom(
-                now=now,
-                headroom=allowed if current else None,
-                data_age=age,
-                charger_current=total_car,
-                ev_uses_phase=ev_uses,
-                baseline=self.last_baseline or [],
-            )
-            self.last_decision = decision
-
-            # ...and how that total is divided.
             demands = []
             for order, client in enumerate(bound):
                 st = states[client.id]
@@ -373,90 +313,33 @@ class Service:
                     phases=self._phases_of(st),
                     min_current=st["min_allowed_current"] or 6,
                     max_current=ceiling,
-                    cap=self.demand.cap_for(wall, client.id, setpoint, drawn,
-                                            ceiling, st["min_allowed_current"] or 6),
+                    cap=(float(ceiling) if len(bound) == 1 else
+                         self.demand.cap_for(wall, client.id, setpoint, drawn,
+                                             ceiling, st["min_allowed_current"] or 6)),
                     wants=self.demand.wants_current(wall, client.id, st["state"], drawn),
                     charging=drawn > self.demand.DRAWING_THRESHOLD,
                 ))
 
             self.last_demands = {d.id: d for d in demands}
-            # The charge-enable gate may only ever withhold current. It caps
-            # the total at zero rather than bypassing the balancer, so load
-            # balancing still applies underneath it - "enabled" never means
-            # "unlimited".
             permitted = self.charging_permitted()
-            cap = float(decision.setpoint)
-
-            # Even between regulator steps the latest reading can take room
-            # away. Only draw already present in that reading buys room back.
-            room = decision.headroom or [0.0, 0.0, 0.0]
-            self.over_fuse = 0.0
-            if current:
-                # Fallback decisions supply their own headroom.
-                room = [min(a, b) for a, b in zip(room, capacity)]
-                over = max(current) - limit
-                if over > 0:
-                    self.over_fuse = round(over, 1)
-                    cap = min(cap, min(capacity), sum(self.allocation.values()))
-
-            allocation = allocate(
-                room,
-                demands,
-                strategy=opts.allocation_strategy,
-                total_cap=0.0 if not permitted else cap,
-            )
-            if self.over_fuse and permitted:
-                allocation.reason = (
-                    f"meter is {self.over_fuse}A over the limit - shedding now"
-                )
-            elif permitted and not any(allocation.per_charger.values()) and decision.reason.startswith("holding "):
-                allocation.reason = decision.reason
+            allocation = allocate(room, demands, strategy=opts.allocation_strategy,
+                                  total_cap=None if permitted else 0.0)
+            self._aggregate_ceiling = sum(d.max_current for d in demands)
+            self._minimum = min(d.min_current for d in demands)
             if not permitted:
                 allocation.reason = "charging not allowed due to high price"
+            elif problem:
+                allocation.reason = f"Paused: {problem}"
             if permitted != self.permitted:
                 self.activity.add("Charge-enable gate", "Charging permitted" if permitted else "Blocked: 0 A")
             self.permitted = permitted
-            holds = []
-            for client in bound:
-                cid = client.id
-                previous = self.allocation.get(cid, 0)
-                if allocation.per_charger[cid] <= previous:
-                    continue
-                # Compare the wall-clock sample age with elapsed monotonic time.
-                # A cached pre-change reading cannot confirm a new offer.
-                elapsed = now - settled_since
-                phases = self._phases_of(states[cid])
-                if current:
-                    blocked = []
-                    for p in phases:
-                        report_age = wall - self.hass.updated_at.get(opts.current_entities[p], 0.0)
-                        if report_age > opts.stale_timeout:
-                            blocked.append(f"L{p + 1} last report {report_age:.0f}s ago")
-                        elif wall - samples[p] > elapsed:
-                            blocked.append(f"L{p + 1} sample predates last change")
-                    if not self.hass.connected:
-                        blocked.insert(0, "Home Assistant disconnected")
-                    elif age > 0:
-                        blocked.insert(0, "meter data unavailable")
-                    if blocked:
-                        allocation.per_charger[cid] = previous
-                        holds.append(f"{client.name}: waiting for meter feedback ({', '.join(blocked)})")
-            settled = apply_dwell(
-                now, allocation.per_charger, self.allocation,
-                self._alloc_changed_at, ALLOC_DWELL,
-                restart_hold=opts.restart_hold,
-                stopped_at=self._alloc_stopped_at,
-            )
-            for client in bound:
-                cid = client.id
-                if settled[cid] < allocation.per_charger[cid]:
-                    if settled[cid] == 0:
-                        remaining = opts.restart_hold - (now - self._alloc_stopped_at[cid])
-                        holds.append(f"{client.name}: restart hold ({remaining:.0f}s left)")
-                    else:
-                        holds.append(f"{client.name}: waiting to increase")
-            self.allocation = settled
-            self.alloc_reason = "; ".join(holds) or allocation.reason
+            for cid, offer in allocation.per_charger.items():
+                if offer != self.allocation.get(cid, 0):
+                    self._alloc_changed_at[cid] = now
+            self.allocation = allocation.per_charger
+            self.alloc_reason = allocation.reason
+            self.last_decision = Decision(sum(self.allocation.values()), allocation.reason,
+                                          room, self.last_baseline or [])
             # "Charging" for the Home Assistant output means we are giving
             # current to a car that asks for it - not the instantaneous draw,
             # which flickers across the threshold while a car starts up and
@@ -472,8 +355,9 @@ class Service:
             for client in self.clients:
                 if client not in bound:
                     self._published.pop(client.id, None)
-            for client in bound:
-                sp = self.allocation.get(client.id, 0)
+            # Free old allocations before handing that budget to another charger.
+            for client in sorted(bound, key=lambda c: self.allocation[c.id] > self._published.get(c.id, 0)):
+                sp = self.allocation[client.id]
                 st = states[client.id]
                 drawn = max(st["current"]) if st["current"] else 0.0
                 since = now - self._sent_at.get(client.id, -1e9)
@@ -531,7 +415,7 @@ class Service:
                     "house=%s A | cars=%s A | total allowed=%sA | %s | %s",
                     [round(c, 1) for c in current] if current else "n/a",
                     [round(c, 1) for c in total_car],
-                    sum(settled.values()), per, self.alloc_reason,
+                    sum(self.allocation.values()), per, self.alloc_reason,
                 )
 
     def _log_charger_changes(self, bound, states) -> None:
@@ -691,8 +575,8 @@ class Service:
             },
             "chargers": chargers,
             "meter": {
-                **self.regulator.cadence.as_dict(),
-                "allowed": [round(a, 1) for a in self.regulator.allowed],
+                **self.meter_cadence.as_dict(),
+                "allowed": [round(a, 1) for a in d.headroom] if d else [],
                 "last_step_age": (round(time.time() - self.last_step_at, 1)
                                   if self.last_step_at else None),
             },
@@ -702,7 +586,7 @@ class Service:
                 # Time since the reading last CHANGED, which is informative but
                 # is not what staleness is judged on - see HassClient.feed_age.
                 "age": self._finite(self.hass.newest_age(self.opts.current_entities)),
-                "stale": self.hass.feed_age(self.opts.current_entities) > self.opts.stale_timeout,
+                "stale": self._reading_problem(self.last_house, time.time()) is not None,
                 "entities": self.opts.current_entities,
             },
             "decision": {
@@ -716,8 +600,8 @@ class Service:
                 "main_fuse": self.opts.main_fuse,
                 "safety_margin": self.opts.safety_margin,
                 "max_charge_current": self.opts.max_charge_current,
-                "ceiling": self.balancer.cfg.charger_fuse_rating,
-                "min_allowed_current": self.balancer.cfg.min_allowed_current,
+                "ceiling": self._aggregate_ceiling,
+                "min_allowed_current": self._minimum,
             },
             "error": self.last_error,
         }
@@ -747,21 +631,7 @@ class Service:
                 continue
             applied.append(key)
 
-            if key == "main_fuse":
-                self.balancer.cfg.main_fuse = value
-            elif key == "safety_margin":
-                self.balancer.cfg.safety_margin = value
-            elif key == "fallback_current":
-                self.balancer.cfg.fallback_current = value
-            elif key == "stale_timeout":
-                self.balancer.cfg.stale_timeout = value
-            elif key == "raise_delay":
-                self.balancer.cfg.raise_delay = value
-            elif key == "settle_window":
-                self.balancer.cfg.settle_window = value
-            elif key == "settle_tolerance":
-                self.balancer.cfg.settle_tolerance = value
-            elif key == "dry_run":
+            if key == "dry_run":
                 for client in self.clients:
                     client.dry_run = value
                 _LOG.warning(
@@ -842,7 +712,7 @@ class Service:
     async def meter_report_loop(self) -> None:
         """Refresh quiet phases without blocking overload detection on REST."""
         while True:
-            await asyncio.sleep(Regulator.LAG_FLOOR)
+            await asyncio.sleep(MIN_METER_LAG)
             if self.hass.connected:
                 await asyncio.gather(*(self._refresh_meter_phase(eid)
                                        for eid in self.opts.current_entities))
@@ -940,10 +810,10 @@ async def amain() -> int:
     setup_logging(opts.log_level)
 
     _LOG.info(
-        "main_fuse=%sA max_charge=%sA/charger margin=%.1fA fallback=%sA "
+        "main_fuse=%sA max_charge=%sA/charger margin=%.1fA "
         "strategy=%s dry_run=%s",
         opts.main_fuse, opts.max_charge_current, opts.safety_margin,
-        opts.fallback_current, opts.allocation_strategy, opts.dry_run,
+        opts.allocation_strategy, opts.dry_run,
     )
     for c in opts.active_chargers():
         _LOG.info("  charger: %s at %s:%s", c["name"], c["host"], c["port"])

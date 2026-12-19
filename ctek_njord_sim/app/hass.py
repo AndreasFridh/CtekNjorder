@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import logging
+import math
 import os
 import time
 
@@ -32,8 +33,7 @@ def _as_float(value) -> float | None:
         f = float(value)
     except (TypeError, ValueError):
         return None
-    # NaN would silently poison every downstream comparison.
-    return f if f == f else None
+    return f if math.isfinite(f) else None
 
 
 class HassClient:
@@ -59,8 +59,6 @@ class HassClient:
     def state(self, entity_id: str) -> str | None:
         """The entity's state as Home Assistant reports it, unparsed."""
         return self.raw.get(entity_id)
-
-    UNUSABLE = ("unavailable", "unknown", "none", "")
 
     def age(self, entity_id: str) -> float:
         """How long since this entity last told us anything. For display."""
@@ -90,7 +88,7 @@ class HassClient:
         for eid in entity_ids:
             if eid not in self.values:
                 return float("inf")                    # never seen at all
-            if str(self.raw.get(eid, "")).strip().lower() in self.UNUSABLE:
+            if _as_float(self.raw.get(eid)) is None:
                 return float("inf")                    # reporting nothing usable
         if self.connected:
             return 0.0

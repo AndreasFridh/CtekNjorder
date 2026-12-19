@@ -62,9 +62,6 @@ SPECS: tuple[Spec, ...] = (
     Spec("safety_margin", "Safety margin", "float", "Limits",
          min=0, max=10, step=0.5, unit="A",
          help="Amps held back from the fuse."),
-    Spec("fallback_current", "Fallback current", "int", "Limits",
-         min=0, max=16, unit="A",
-         help="Commanded when meter readings go stale. 0 pauses charging."),
     Spec("phase_rotation", "Phase rotation", "select", "Limits",
          choices=("RST", "RTS", "SRT", "STR", "TRS", "TSR"), advanced=True,
          help="Overridden by the charger's own StationPhaseRotation."),
@@ -109,28 +106,12 @@ SPECS: tuple[Spec, ...] = (
     Spec("stale_timeout", "Stale timeout", "int", "Behaviour",
          min=5, max=600, unit="s",
          help="How old readings may get before falling back."),
-    Spec("raise_delay", "Raise delay", "int", "Behaviour", min=0, max=600, unit="s",
-         help="Sustained headroom required before increasing. Reductions are "
-              "always immediate."),
-    Spec("settle_window", "Settle window", "float", "Behaviour",
-         min=0, max=120, step=1, unit="s", advanced=True,
-         help="After a change the car is still ramping and the meter still "
-              "shows its old draw, so the baseline is untrusted for this long."),
-    Spec("settle_tolerance", "Settle tolerance", "float", "Behaviour",
-         min=0.1, max=10, step=0.1, unit="A", advanced=True,
-         help="Command-vs-actual mismatch that counts as 'still ramping'."),
     Spec("control_interval", "Setpoint heartbeat", "float", "Behaviour",
          min=1, max=60, step=1, unit="s", advanced=True,
          help="How often the setpoint is republished even when unchanged."),
     Spec("meter_interval", "Meter interval", "float", "Behaviour",
          min=1, max=60, step=1, unit="s", advanced=True,
          help="How often meter data is mirrored to the charger."),
-    Spec("restart_hold", "Restart hold", "int", "Behaviour",
-         min=0, max=600, unit="s",
-         help="After pausing a car, wait this long before starting it again. "
-              "Pausing stays immediate. Many cars fault and refuse to charge "
-              "after several quick stop-start cycles, so restarts are made "
-              "deliberately slow."),
     Spec("meter_lag", "Meter lag floor", "float", "Behaviour",
          min=0, max=60, step=1, unit="s", advanced=True,
          help="How old a meter reading is when it arrives. Values from 0 to 10 "
