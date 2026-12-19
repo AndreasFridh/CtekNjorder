@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.4
+
+- Send real meter data before the first positive charging command after a pause,
+  so the artificial overload used during the pause is cleared immediately.
+
 ## 0.28.3
 
 - Removed unused ramp and restart-hold code after the switch to direct

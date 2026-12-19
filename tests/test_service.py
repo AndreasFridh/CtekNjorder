@@ -192,11 +192,15 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
     client.connected.set()
     client.topics = object()
     client.state.fuse_rating = 10
-    sent = []
-    client.publish_setpoint = sent.append
-    mirrored = []
-    client.publish_meter_data = lambda current, *_: mirrored.append((sent[-1], current))
+    sent, publications = [], []
     clock = [1000.0]
+
+    def publish_setpoint(offer):
+        sent.append(offer)
+        publications.append((clock[0], "offer", offer))
+
+    client.publish_setpoint = publish_setpoint
+    client.publish_meter_data = lambda current, *_: publications.append((clock[0], "meter", min(current)))
     monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
     observed = []
 
@@ -232,8 +236,14 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
     expected = [10] * 2 + [7] * 23 + [0] + [7] * 35 + [0] * 9 + [7] * 2
     assert [offer for offer, _ in observed] == expected
     assert 'L2 meter value has not been confirmed' in observed[61][1]
-    assert any(offer == 0 and min(current) >= 100 for offer, current in mirrored)
-    assert any(offer == 7 and min(current) < 100 for offer, current in mirrored)
+    assert [event[1:] for event in publications if event[0] == 1026] == [
+        ("offer", 0), ("meter", 100.0),
+    ]
+    for stamp in (1027, 1071):
+        events = [event[1:] for event in publications if event[0] == stamp]
+        assert [kind for kind, _ in events] == ["meter", "offer"]
+        assert events[0][1] < 100
+        assert events[1][1] == 7
 
 
 def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):

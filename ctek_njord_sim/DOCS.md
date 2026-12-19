@@ -360,7 +360,8 @@ and that the charger is powered and on the same network.
 **Charging keeps starting and stopping**
 Check whether the available current crosses the charger's minimum. The add-on
 commands 0 A below the minimum and resumes as soon as the meter shows enough
-room. If changes do not line up with the meter, check **Meter lag floor** and
+room. Before a resume command it sends real meter data immediately to replace
+the artificial overload used during the pause. If changes do not line up with the meter, check **Meter lag floor** and
 the charger phase mapping. The dashboard shows why a charger is paused.
 
 ## Limitations

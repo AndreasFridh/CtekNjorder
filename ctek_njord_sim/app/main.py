@@ -360,6 +360,7 @@ class Service:
             for client in self.clients:
                 if client not in bound:
                     self._published.pop(client.id, None)
+            meter_sent_on_resume = set()
             # Free old allocations before handing that budget to another charger.
             for client in sorted(bound, key=lambda c: self.allocation[c.id] > self._published.get(c.id, 0)):
                 sp = self.allocation[client.id]
@@ -373,6 +374,11 @@ class Service:
                     self.activity.add(client.name, f"Drawing {drawn:.1f} A during pause; requesting 0 A again")
                     _LOG.warning("[%s] car drawing %.1fA through a 0A pause - "
                                  "sending 0 again", client.name, drawn)
+                if sp > 0 and self._published.get(client.id, 0) == 0 and current:
+                    # Replace the artificial overload before asking the EVSE to resume.
+                    voltage = self.house_voltage()
+                    client.publish_meter_data(current, voltage, *self.house_power(current, voltage))
+                    meter_sent_on_resume.add(client.id)
                 client.publish_setpoint(sp)
                 self._published[client.id] = sp
                 self._sent_at[client.id] = now
@@ -386,6 +392,8 @@ class Service:
                 voltage = self.house_voltage()
                 p_in, p_out = self.house_power(current, voltage)
                 for client in bound:
+                    if client.id in meter_sent_on_resume:
+                        continue
                     if self.allocation[client.id] == 0:
                         # Keep the charger's own balancer from undoing a pause.
                         held = meter_for_hold(current)
