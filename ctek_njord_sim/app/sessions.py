@@ -50,7 +50,7 @@ class SessionLog:
                     try:
                         row = json.loads(line)
                         if isinstance(row, dict) and "started" in row:
-                            if is_trivial(row.get("energy_kwh") or 0.0,
+                            if not row.get("plug_session") and is_trivial(row.get("energy_kwh") or 0.0,
                                           row.get("peak_current") or 0.0):
                                 trivial += 1
                             else:

@@ -86,8 +86,13 @@ class Service:
         self.opts = opts
         self.started_at = time.time()
         self.version: str | None = None
+        self.plug_entities = {
+            f"{c['host']}:{c['port']}": c["plug_entity"]
+            for c in opts.active_chargers() if c.get("plug_entity")
+        }
         self.hass = HassClient(
-            opts.current_entities
+            list(self.plug_entities.values())
+            + opts.current_entities
             + opts.voltage_entities
             + [e for e in (opts.power_in_entity, opts.power_out_entity,
                            opts.charge_enable_entity, opts.price_entity) if e]
@@ -238,6 +243,23 @@ class Service:
         rating = state.get("fuse_rating") or self.opts.max_charge_current
         return int(min(self.opts.max_charge_current, rating))
 
+    def _track_sessions(self, wall: float, states: dict[str, dict]) -> None:
+        price = self.price()
+        for client in self.clients:
+            cid = client.id
+            st = states.get(cid)
+            entity = self.plug_entities.get(cid)
+            if st is None and not entity:
+                continue
+            raw = self.hass.state(entity) if entity and self.hass.connected else None
+            plugged = {"on": True, "off": False}.get(raw)
+            fresh = st is not None and st["age"] <= self.opts.stale_timeout
+            self.costs.update(
+                wall, cid, max(st["current"], default=0.0) if fresh and st else 0.0,
+                st["energy"] if fresh and st else None, price,
+                plugged=plugged, plug_sensor=bool(entity),
+            )
+
     # ---------- control ----------
 
     async def control_loop(self) -> None:
@@ -255,6 +277,8 @@ class Service:
                 c for c in self.clients
                 if c.topics is not None and c.connected.is_set()
             ]
+            states = {c.id: c.state.snapshot() for c in bound}
+            self._track_sessions(wall, states)
             if not bound:
                 continue
 
@@ -263,7 +287,6 @@ class Service:
             age = self.hass.feed_age(opts.current_entities)
             house_ts = self.hass.reading_ts(opts.current_entities)
             samples = self._meter_samples()
-            states = {c.id: c.state.snapshot() for c in bound}
 
             total_car = [0.0, 0.0, 0.0]
             for client in bound:
@@ -324,7 +347,11 @@ class Service:
                 # Apply cuts before the raise timer as well as at allocation:
                 # recovering from a short dip must still wait out raise_delay.
                 capacity = [max(0.0, limit - current[p] + total_car[p]) for p in range(3)]
-                allowed = [min(a, b) for a, b in zip(allowed, capacity)]
+                minimum = self.balancer.cfg.min_allowed_current
+                # Restart at minimum without waiting for a paced ramp step.
+                # The raise timer, report freshness and restart hold still apply.
+                floor = minimum if not any(self.allocation.values()) else 0
+                allowed = [min(max(a, floor), b, ceiling) for a, b in zip(allowed, capacity)]
             self.last_baseline = (
                 [max(0.0, current[p] - total_car[p]) for p in range(3)]
                 if current else None
@@ -390,6 +417,8 @@ class Service:
                 allocation.reason = (
                     f"meter is {self.over_fuse}A over the limit - shedding now"
                 )
+            elif permitted and not any(allocation.per_charger.values()) and decision.reason.startswith("holding "):
+                allocation.reason = decision.reason
             if not permitted:
                 allocation.reason = "charging not allowed due to high price"
             if permitted != self.permitted:
@@ -478,19 +507,16 @@ class Service:
                     client.publish_meter_data(current_out, voltage, p_in, p_out)
                 self._last_meter = now
 
-            price = self.price()
-            for client in bound:
-                st = states[client.id]
-                self.costs.update(
-                    wall, client.id,
-                    max(st["current"]) if st["current"] else 0.0,
-                    st["energy"], price,
-                )
-
+            live_draw = [0.0] * 3
+            for st in states.values():
+                if st["age"] <= opts.stale_timeout:
+                    mapped = self._to_meter_phases(st["current"], st["phase_rotation"])
+                    for p in range(3):
+                        live_draw[p] += mapped[p]
             self.history.add(
                 wall,
                 [round(c, 1) for c in current] if current else None,
-                [round(total_car[p], 1) for p in range(3)],
+                [round(a, 1) for a in live_draw],
                 sum(self.allocation.values()),
                 blocked=not permitted,
             )
@@ -586,9 +612,10 @@ class Service:
             # so reporting it here answered "how much are we offering" when the
             # card is asking "how much could I charge at".
             spare = None
-            if d and d.headroom:
-                room = self.regulator.spare if self.last_house else None
-                spare = int(min(min(room or d.headroom), ceiling))
+            if self.last_baseline is not None and self.hass.connected:
+                limit = self.opts.main_fuse - self.opts.safety_margin
+                phase_load = max(self.last_baseline[p] for p in self._phases_of(st))
+                spare = int(min(limit - phase_load, ceiling))
                 if spare < (st["min_allowed_current"] or 6):
                     spare = 0
 

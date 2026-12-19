@@ -454,9 +454,8 @@ function renderChargers(s) {
       // We cannot see a plug, only current. "Not connected" claimed more than
       // that, and read as a bug to anyone with a car sitting in the socket.
       tag = 'ready'; cls = ''; card = ' idle';
-      note = (c.believed_empty
-        ? 'No car drawing current \u00b7 offered again every 5 min'
-        : 'Not charging') + ' \u00b7 ' + c.available + ' A available';
+      note = 'Not charging \u00b7 ' + c.available + ' A estimated headroom' +
+        (s.decision.allocation ? ' \u00b7 ' + esc(s.decision.allocation) : '');
     } else {
       tag = 'waiting for capacity'; cls = 'wait'; card = ' idle';
       note = 'No spare current right now';
@@ -744,14 +743,18 @@ function renderCharts(h) {
 
   // --- allowed vs actually drawn ---
   const used = h.car.map(v => v ? Math.max(...v) : null);
+  const coarse = h.resolution === '1m';
+  const maxOffer = coarse && (h.max_setpoint || []).some(v => v != null) ? h.max_setpoint : null;
   plot($('#chart-charge'), [
     { label: 'Allowed', color: css('--ok'), values: h.setpoint, width: 2, step: true },
+    ...(maxOffer ? [{ values: maxOffer, color: css('--ok') + '77', step: true }] : []),
     { label: 'Used', color: css('--car'), values: used, width: 1.6 },
   ], { n, spanMin, floor: 16, bands: h.blocked });
   legend($('#leg-charge'), [
-    { label: 'Allowed', color: css('--ok'),
+    { label: coarse ? 'Min allowed / min.' : 'Allowed', color: css('--ok'),
       value: lastOf(h.setpoint) == null ? '–' : lastOf(h.setpoint) + ' A' },
-    { label: 'Used (peak phase)', color: css('--car'), value: amps(lastOf(used)) },
+    ...(maxOffer ? [{ label: 'Max allowed / min.', color: css('--ok') + '77' }] : []),
+    { label: coarse ? 'Peak draw / min.' : 'Used (peak phase)', color: css('--car'), value: amps(lastOf(used)) },
     ...((h.blocked || []).some(Boolean)
       ? [{ label: 'Not allowed due to high price', color: css('--bad') + '44' }] : []),
   ]);
@@ -787,6 +790,10 @@ function field(sp) {
         <label class="cen"><input type="checkbox" class="cenabled"
           ${has && r.enabled !== false ? 'checked' : ''} ${has ? '' : 'disabled'}> on</label>
         <input type="hidden" class="cserial" value="${esc(r.serial)}">
+        <label style="grid-column:1/-1">Plug sensor (optional)
+          <input type="text" class="cplug" placeholder="binary_sensor.car_plugged_in"
+            value="${esc(r.plug_entity || '')}">
+        </label>
       </div>`; }).join('');
   }
   if (sp.type === 'bool')
@@ -872,6 +879,7 @@ function collect() {
         // Discovered at runtime, so carry the known value rather than
         // clearing it every time the form is saved.
         serial: el.querySelector('.cserial').value.trim(),
+        plug_entity: el.querySelector('.cplug').value.trim(),
         enabled: el.querySelector('.cenabled').checked,
       })).filter(r => r.host);
       return;

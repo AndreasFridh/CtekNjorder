@@ -92,6 +92,85 @@ def test_minimum_offer_with_delayed_meter_and_restart_hold(tmp_path, monkeypatch
     assert set(sent) == {0, 6}
 
 
+def test_minimum_does_not_wait_for_the_next_paced_regulator_step(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app import main
+
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.connected = True
+    svc.hass.entity_ids = svc.opts.current_entities
+    client = svc.clients[0]
+    client.connected.set()
+    client.topics = object()
+    sent = []
+    client.publish_setpoint = sent.append
+    client.publish_meter_data = lambda *args: None
+    clock = [1000.0]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+    # A step just ran with too much house load. Recent quiet-phase gaps pace
+    # the next correction, but must not delay recognizing the legal minimum.
+    svc.regulator.aligned_step(clock[0], [12.0] * 3, 16, [0.0] * 3, 16, 6)
+    svc.regulator.note_reading(880.0)
+    svc.regulator.note_reading(1000.0)
+
+    class Done(Exception):
+        pass
+
+    async def tick(_):
+        clock[0] += 1
+        if clock[0] > 1045:
+            raise Done
+        if clock[0] % 10 == 1:
+            newest = 9.5 if clock[0] > 1001 else 11.0
+            for eid in svc.opts.current_entities:
+                svc.hass.values[eid] = newest
+                svc.hass.raw[eid] = str(newest)
+                svc.hass.updated_at[eid] = clock[0]
+        if clock[0] <= 1041:
+            assert 6 not in sent
+
+    loop = SimpleNamespace(time=lambda: clock[0])
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
+    try:
+        asyncio.run(svc.control_loop())
+    except Done:
+        pass
+    assert sent[-1] == 6
+
+
+def test_plug_sensor_tracks_sessions_without_mqtt_or_an_offer(tmp_path, monkeypatch):
+    svc = service(tmp_path, monkeypatch)
+    client = svc.clients[0]
+    svc.plug_entities[client.id] = "binary_sensor.plugged"
+    svc.hass.connected = True
+    svc.hass.raw["binary_sensor.plugged"] = "on"
+    svc._track_sessions(100, {})
+    assert svc.costs.session_for(client.id).started == 100
+    svc.hass.connected = False
+    svc.hass.raw["binary_sensor.plugged"] = "off"
+    svc._track_sessions(200, {})
+    assert svc.costs.session_for(client.id) is not None
+    svc.hass.connected = True
+    svc._track_sessions(300, {})
+    assert svc.costs.last_completed(client.id).ended == 300
+
+
+def test_card_headroom_uses_latest_load_not_old_regulator_spare(tmp_path, monkeypatch):
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.hass.connected = True
+    svc.regulator.spare = [10] * 3
+    svc.last_baseline = [0.7, 10.6, 0.2]
+    assert svc.snapshot()["chargers"][0]["available"] == 0
+    svc.last_baseline[1] = 9.5
+    assert svc.snapshot()["chargers"][0]["available"] == 6
+
+
 def test_a_snapshot_before_the_first_control_step_does_not_fail(tmp_path, monkeypatch):
     # /api/state used to raise until the regulator had stepped once, which it
     # cannot do before a charger is bound and the meter has reported.

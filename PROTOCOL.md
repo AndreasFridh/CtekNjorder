@@ -252,7 +252,10 @@ then throttle against the wrong phase. `PrimaryPhase: 1` and
    | `8` | On connect, car plugged in, nothing drawn - after a long pause |
 
    The sequence `2 → 3 → 4 → 2` repeated every ~15 s while two controllers
-   were fighting (see below).
+   were fighting (see below). A December 2026 field log also shows repeated
+   foreign 6 A offers while the add-on held 0 A, with `4 → 2 → 3` and brief
+   0.4–0.6 A wake-ups. The log does not identify the source of the offers,
+   the reason for the 0 A allocation, or a physical unplug state.
 4. **Does the charger require `adapterinfo`** before honouring a setpoint, or is
    the control topic sufficient alone?
 5. **No overload event captured.** The house baseline never exceeded 5.5 A, so

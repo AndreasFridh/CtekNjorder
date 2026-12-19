@@ -105,6 +105,7 @@ class Session:
                                    # a car through a household peak
     min_price: float | None = None
     max_price: float | None = None
+    plug_session: bool = False
     _counter: int | None = field(default=None, repr=False)
     _last_seen: float | None = field(default=None, repr=False)
 
@@ -133,6 +134,7 @@ class Session:
             "energy_kwh": round(energy_kwh, 3),
             "cost": round(self.cost, 3),
             "currency": currency,
+            "plug_session": self.plug_session,
             "peak_current": round(self.peak_current, 1),
             "avg_current": round(self.avg_current, 1),
             "avg_price": round(self.cost / energy_kwh, 3) if energy_kwh > 0.001 else None,
@@ -165,20 +167,23 @@ class CostTracker:
         self.active: dict[str, Session] = {}
         self.completed: dict[str, list[Session]] = {}
         self._drawing_since: dict[str, float] = {}
+        self._previously_drawing: set[str] = set()
         # Called with (charger_id, Session) when a session ends, so storage is
         # somebody else's problem.
         self._on_complete = on_complete
 
     def update(self, now: float, cid: str, drawn: float,
-               energy_counter: int | None, price: float | None) -> None:
-        drawing = drawn > self.START_ABOVE
+               energy_counter: int | None, price: float | None, *,
+               plugged: bool | None = None, plug_sensor: bool = False) -> None:
+        drawing = drawn > self.START_ABOVE and plugged is not False
         if drawing:
             self._drawing_since[cid] = now
 
         session = self.active.get(cid)
 
-        if drawing and session is None:
-            session = Session(started=now, _counter=energy_counter, _last_seen=now)
+        if session is None and (plugged is True or (not plug_sensor and drawing)):
+            session = Session(started=now, plug_session=plugged is True,
+                              _counter=energy_counter, _last_seen=now)
             self.active[cid] = session
             _LOG.debug("[%s] charging session started", cid)
 
@@ -188,7 +193,7 @@ class CostTracker:
             # charged for one should say so.
             if session._last_seen is not None:
                 elapsed = max(0.0, now - session._last_seen)
-                if drawing:
+                if drawing and cid in self._previously_drawing:
                     session.charging_s += elapsed
             session._last_seen = now
             session.peak_current = max(session.peak_current, drawn)
@@ -212,12 +217,17 @@ class CostTracker:
                     session.cost += (delta / 1000.0) * price
             session._counter = energy_counter
 
+        if drawing:
+            self._previously_drawing.add(cid)
+        else:
+            self._previously_drawing.discard(cid)
         if session is not None and not drawing:
             last = self._drawing_since.get(cid, session.started)
-            if now - last >= self.IDLE_GRACE:
-                session.ended = last
+            if plugged is False or (not plug_sensor and now - last >= self.IDLE_GRACE):
+                session.ended = now if plugged is False else last
                 self.active.pop(cid, None)
-                if is_trivial(session.energy_wh / 1000.0, session.peak_current):
+                self._drawing_since.pop(cid, None)
+                if plugged is not False and is_trivial(session.energy_wh / 1000.0, session.peak_current):
                     _LOG.debug("[%s] discarded a %.1fA blip - a car waking, not "
                                "a charging session", cid, session.peak_current)
                     return

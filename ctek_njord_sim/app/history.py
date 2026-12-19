@@ -6,7 +6,8 @@ dashboard shows by default and it needs full resolution.
 
 Long tier: one bucket per minute, last 7 days, persisted to /data so it
 survives an add-on restart. Each bucket keeps the *worst* value it saw - the
-highest house and car current, the lowest setpoint - so a brief spike is still
+highest house and car current, plus the lowest and highest offered setpoints -
+so a brief spike or pause is still
 visible after downsampling rather than being averaged away.
 
 Storage is append-only JSONL: roughly 60 bytes once a minute. Home Assistant
@@ -50,7 +51,7 @@ class History:
         self._bucket_t: float | None = None
         self._house = None
         self._car = None
-        self._setpoint = None
+        self._setpoint = self._max_setpoint = None
         self._blocked = False
 
         self._load()
@@ -70,7 +71,8 @@ class History:
                     try:
                         # Rows written before 0.17.0 have no blocked flag.
                         t, house, car, sp, *rest = json.loads(line)
-                        rows.append((t, house, car, sp, bool(rest and rest[0])))
+                        rows.append((t, house, car, sp, bool(rest and rest[0]),
+                                     rest[1] if len(rest) > 1 else None))
                     except Exception:
                         bad += 1
         except Exception as e:
@@ -136,15 +138,17 @@ class History:
         self._car = _worst(self._car, car)
         if setpoint is not None:
             self._setpoint = setpoint if self._setpoint is None else min(self._setpoint, setpoint)
+            self._max_setpoint = (setpoint if self._max_setpoint is None
+                                  else max(self._max_setpoint, setpoint))
         # Worst case again: a minute that was blocked at all shows as blocked.
         self._blocked = self._blocked or bool(blocked)
 
     def _flush(self) -> None:
         row = [round(self._bucket_t, 0), self._house, self._car, self._setpoint,
-               1 if self._blocked else 0]
-        self.long.append((*row[:4], self._blocked))
+               self._blocked, self._max_setpoint]
+        self.long.append(tuple(row))
         self._append(row)
-        self._house = self._car = self._setpoint = None
+        self._house = self._car = self._setpoint = self._max_setpoint = None
         self._blocked = False
 
     def close(self) -> None:
@@ -188,6 +192,7 @@ class History:
             "house": [r[1] for r in rows],
             "car": [r[2] for r in rows],
             "setpoint": [r[3] for r in rows],
+            "max_setpoint": [r[5] if len(r) > 5 else None for r in rows],
             "blocked": [bool(r[4]) if len(r) > 4 else False for r in rows],
             "resolution": resolution,
         }

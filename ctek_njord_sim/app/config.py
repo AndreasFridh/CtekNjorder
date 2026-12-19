@@ -99,6 +99,7 @@ class Options:
                 "port": port,
                 "serial": str(c.get("serial") or "").strip(),
                 "enabled": bool(c.get("enabled", True)),
+                "plug_entity": str(c.get("plug_entity") or "").strip(),
             })
 
         if not cleaned and self.charger_host:

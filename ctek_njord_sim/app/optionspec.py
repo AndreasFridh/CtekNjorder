@@ -206,6 +206,7 @@ def coerce(key: str, value):
                 "port": port,
                 "serial": str(row.get("serial") or "").strip(),
                 "enabled": bool(row.get("enabled", True)),
+                "plug_entity": str(row.get("plug_entity") or "").strip(),
             })
         if not rows:
             raise ValueError("At least one charger address is required")

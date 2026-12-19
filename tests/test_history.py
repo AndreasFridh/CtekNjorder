@@ -67,6 +67,18 @@ def test_buckets_keep_the_most_restrictive_setpoint(data_dir):
     assert min(r[3] for r in h.long if r[3] is not None) == 0
 
 
+def test_partial_minute_offer_is_not_lost_in_persisted_minimum(data_dir):
+    h = History(data_dir)
+    now = time.time() - 120
+    now -= now % 60
+    h.add(now, [4.0] * 3, [0.0] * 3, 6)
+    h.add(now + 1, [4.0] * 3, [0.0] * 3, 0)
+    h.close()
+    series = History(data_dir).series(60)
+    assert series["setpoint"] == [0]
+    assert series["max_setpoint"] == [6]
+
+
 def test_one_bucket_per_minute(data_dir):
     h = History(data_dir)
     fill(h, 600)

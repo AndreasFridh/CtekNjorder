@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.24.0
+
+- Recognize room for the minimum offer between regulator steps, without
+  bypassing the raise, restart, meter-feedback or price checks.
+- Show estimated headroom from the latest readings and the reason for a hold.
+  Long-range charts show both the minimum and maximum offer per minute and
+  record live charger draw rather than meter-aligned historical draw.
+- An optional per-charger Home Assistant plug sensor counts one session from
+  plug-in to unplug, including pauses and plug-ins that never draw current.
+
 ## 0.23.0
 
 - Match each phase to charger history at least 10 seconds before its meter

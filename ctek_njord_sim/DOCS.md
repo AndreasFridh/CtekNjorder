@@ -220,6 +220,17 @@ across restarts: which charger, the day, start and end times, how long it ran,
 how long it actually charged, energy, cost, the average price paid, and the
 peak current drawn.
 
+For one session per physical connection, set **Plug sensor** on the charger
+row under **Settings → Chargers**, then restart the add-on. Use a Home Assistant
+binary sensor that is `on` while the car is plugged in and `off` when unplugged,
+not one that says whether the car is charging. A session starts at plug-in,
+stays open through pauses, and ends at unplug, even if it delivered no energy.
+An unavailable sensor does not end a session. Without a plug sensor, the add-on
+can only infer sessions from actual draw and may split them after a long pause.
+Previously saved sessions cannot be regrouped automatically. If the add-on
+starts while a car is already plugged in, the session starts when the add-on
+first observes the sensor; active sessions are not restored after a restart.
+
 Elapsed time and charging time are listed separately on purpose. Load balancing
 pauses a car through a household peak, so a session can run for hours while
 charging for far less, and a single "duration" would hide that.
