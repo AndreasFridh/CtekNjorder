@@ -337,6 +337,10 @@ each phase's budget without spending it twice.
 
 ## Troubleshooting
 
+**Other MQTT command** on a charger card shows a recent lower setpoint seen on
+its control topic. It is not an acknowledgment, and MQTT does not identify the
+sender. The add-on does not immediately counter a lower command.
+
 Open **Settings → Live charger log** to investigate an unexpected wake-up. Compare
 the UTC timestamps of the observed foreign setpoint, any request to reassert
 0 A, and the charger's state and draw. The panel refreshes every two seconds

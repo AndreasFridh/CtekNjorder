@@ -580,6 +580,9 @@ class Service:
                 "drawn": round(drawn, 1),
                 "allocated": self.allocation.get(client.id, 0),
                 "max_allowed_current": st["max_allowed_current"],
+                "foreign_setpoint": st["foreign_setpoint"],
+                "foreign_setpoint_age": (max(0, round(time.time() - st["foreign_setpoint_at"]))
+                                         if st["foreign_setpoint_at"] is not None else None),
                 "fuse_rating": st["fuse_rating"],
                 "min_allowed_current": st["min_allowed_current"],
                 "energy": st["energy"],

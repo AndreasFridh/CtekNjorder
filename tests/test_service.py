@@ -57,6 +57,21 @@ def test_settings_post_works_without_legacy_fallback_option(tmp_path, monkeypatc
     asyncio.run(exercise())
 
 
+def test_snapshot_exposes_foreign_stop_separately_from_offer(tmp_path, monkeypatch):
+    from app.protocol import Topics
+
+    svc = service(tmp_path, monkeypatch)
+    client = svc.clients[0]
+    client.topics = Topics("TEST0001", "TEST0002")
+    client.connected.set()
+    svc.allocation[client.id] = 10
+    client._heard_command(0)
+    row = svc.snapshot()["chargers"][0]
+    assert row["allocated"] == 10
+    assert row["foreign_setpoint"] == 0
+    assert row["foreign_setpoint_age"] is not None
+
+
 def test_raw_mqtt_endpoint_is_opt_in_and_restricted(tmp_path, monkeypatch):
     import asyncio
     import json

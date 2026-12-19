@@ -109,6 +109,11 @@ Power in **kW** — note the charger's own `info.power` is in **W**.
 > overridden within seconds (the car restarted every cycle), and a steady `7`
 > overridden to `16` for a few seconds every ten. Since 0.20.0 the add-on
 > immediately re-sends its own setpoint whenever a higher foreign one arrives.
+> A December 2026 raw capture showed non-retained `0` on the same control
+> topic immediately after our `10`, and again after meterdata with no phase
+> above 9.3 A. The add-on still offered positive current. The sender and
+> reason for those stops were not identifiable; do not assume they are safe
+> to override.
 > In a December 2026 live observation, states 2 and 3 still alternated while
 > a positive 6–10 A offer was maintained, with brief draw below 1 A. A
 > separate stop followed a meter update while the car was drawing about

@@ -508,6 +508,10 @@ function renderChargers(s) {
       const meaning = chargerStateLabel(c.state);
       rows.push(row('Charger state', esc(meaning ? `${meaning} (${c.state})` : c.state)));
     }
+    if (c.bound && c.foreign_setpoint_age != null && c.foreign_setpoint_age <= 60 &&
+        c.foreign_setpoint < c.allocated) {
+      rows.push(row('Other MQTT command', `${esc(c.foreign_setpoint)} A (${esc(c.foreign_setpoint_age)} s ago)`));
+    }
     if (c.min_allowed_current != null)
       rows.push(row('Charger minimum', c.min_allowed_current + ' A'));
 

@@ -89,6 +89,8 @@ class ChargerState:
                 "current": list(self.current),
                 "ev_uses_phase": list(self.ev_uses_phase),
                 "max_allowed_current": self.max_allowed_current,
+                "foreign_setpoint": self.foreign.last_value,
+                "foreign_setpoint_at": self.foreign.last_at,
                 "fuse_rating": self.fuse_rating,
                 "min_allowed_current": self.min_allowed_current,
                 "phase_rotation": self.phase_rotation,

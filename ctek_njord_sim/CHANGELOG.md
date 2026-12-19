@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.30.1
+
+- Show a recent lower command from another MQTT publisher on the charger card.
+  The allocation is our offer, not proof of the current the charger applies.
+
 ## 0.30.0
 
 - When one charger starts or resumes, keep its first safe offer stable against
