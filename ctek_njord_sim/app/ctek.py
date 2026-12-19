@@ -126,7 +126,8 @@ class CtekClient:
         self._sent_value: int | None = None
         self._sent_at = 0.0
         self._clients_seen: str | None = None
-        self._foreign_last = None
+        self._foreign_last: int | None = None
+        self._last_logged_override: tuple[int, int] | None = None
         self._reasserted_at = -1e9
 
         cid = f"ctek-ha-sim-{uuid.uuid4().hex[:8]}"
@@ -399,7 +400,12 @@ class CtekClient:
             foreign = self.state.foreign.seen(now, value)
         if not foreign:
             return
-        self.activity.add(self.name, f"Observed foreign setpoint: {value} A")
+        value = int(value)
+        changed = value != self._foreign_last
+        if changed:
+            self.activity.add(self.name, f"Observed foreign setpoint: {value} A")
+            self._last_logged_override = None
+        self._foreign_last = value
         if self._sent_value is None:
             after = "before we have sent anything"
         else:
@@ -411,17 +417,18 @@ class CtekClient:
 
         # Logged at info when it changes, debug when it repeats: it arrives
         # every ten seconds for as long as we feed the charger meter data.
-        (_LOG.info if value != self._foreign_last else _LOG.debug)(
+        (_LOG.info if changed else _LOG.debug)(
             "[%s] foreign setpoint %sA on our control topic, %s",
             self.name, value, after)
-        self._foreign_last = value
 
-        if protocol.should_reassert(self._sent_value, value, now - self._reasserted_at):
+        ours = self._sent_value
+        if ours is not None and protocol.should_reassert(ours, value, now - self._reasserted_at):
             self._reasserted_at = now
-            self.activity.add(self.name, f"Reasserting {self._sent_value} A over foreign {value} A")
+            pair = (ours, value)
+            if pair != self._last_logged_override:
+                self.activity.add(self.name, f"Reasserting {ours} A over foreign {value} A")
+                self._last_logged_override = pair
             with self.state._lock:
-                self.state.foreign.sent(now, self._sent_value)
-            self._publish(self.topics.control_current,
-                          protocol.control_current_payload(self._sent_value))
-            _LOG.debug("[%s] re-asserted %sA over foreign %sA",
-                       self.name, self._sent_value, value)
+                self.state.foreign.sent(now, ours)
+            self._publish(self.topics.control_current, protocol.control_current_payload(ours))
+            _LOG.debug("[%s] re-asserted %sA over foreign %sA", self.name, ours, value)

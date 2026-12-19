@@ -164,6 +164,13 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
 .muted{color:var(--muted)}
 .togg{font-size:12px;color:var(--accent);cursor:pointer;background:none;border:0;
   font:inherit;padding:0;text-decoration:underline}
+.mqtt-tree{max-height:34rem;overflow:auto;margin-top:12px;font-family:ui-monospace,monospace;
+  overflow-wrap:anywhere;font-size:13px}
+.mqtt-tree details{padding:4px 0 4px 12px;border-left:1px solid var(--line)}
+.mqtt-tree summary{cursor:pointer;padding:3px 0}
+.mqtt-tree pre{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.mqtt-value{color:var(--muted);margin:3px 12px}
+.mqtt-payload{margin:6px 0;padding:8px;border-radius:6px;border:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -292,7 +299,7 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
         <option value="changes">Recent changes</option>
       </select></label>
       <label>Filter topics <input id="raw-mqtt-filter" type="search" placeholder="e.g. /update"></label>
-      <pre id="raw-mqtt-data" style="max-height:28rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+      <div id="raw-mqtt-data" class="mqtt-tree"></div>
     </div>
   </details>
   <div class="card">
@@ -1064,20 +1071,122 @@ async function tickActivity() {
   }
 }
 let mqttPending = false, mqttData = null;
+const mqttExpanded = new Map();
+const mqttState = {2: 'Charging / waking', 3: 'Pause transition (observed)',
+  4: 'Paused while plugged in (observed)', 8: 'Plugged in after a long pause (observed)'};
+function mqttText(tag, text, parent, cls) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (cls) el.className = cls;
+  parent.append(el);
+  return el;
+}
+function mqttBranch(parent, key, label, defaultOpen = false) {
+  const el = document.createElement('details');
+  el.dataset.mqttKey = key;
+  el.open = mqttExpanded.get(key) ?? defaultOpen;
+  mqttText('summary', label, el);
+  parent.append(el);
+  return el;
+}
+function mqttJson(parent, value, path, label = '', depth = 0) {
+  if (value === null || typeof value !== 'object' || depth >= 32) {
+    mqttText('div', label + JSON.stringify(value), parent, 'mqtt-value');
+    return;
+  }
+  const list = Array.isArray(value), entries = Object.entries(value);
+  const branch = mqttBranch(parent, JSON.stringify(path),
+    label + (list ? `[${entries.length}]` : `{${entries.length}}`), depth === 0);
+  for (const [key, child] of entries) {
+    mqttJson(branch, child, [...path, key], (list ? `[${key}]` : key) + ': ', depth + 1);
+  }
+}
+function mqttDecoded(topic, payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const stateLabel = code => typeof code === 'number' && Object.hasOwn(mqttState, code)
+    ? mqttState[code] : 'Unknown meaning';
+  if (topic === 'ctek/ng-v2/debug') {
+    const decoded = {};
+    if (typeof payload.ids === 'string') decoded['Charger IDs'] = payload.ids.split(',').filter(Boolean);
+    if (Array.isArray(payload.status)) payload.status.forEach((code, i) => {
+      decoded[i === 0 ? 'State (status[0])' : `status[${i}] (meaning unverified)`] =
+        i === 0 ? `${JSON.stringify(code)}: ${stateLabel(code)}` : code;
+    });
+    return Object.keys(decoded).length ? decoded : null;
+  }
+  if (topic.startsWith('ctek/ng-v2/client/') && topic.endsWith('/update') &&
+      Object.hasOwn(payload, 'State')) {
+    return {'State': `${JSON.stringify(payload.State)}: ${stateLabel(payload.State)}`};
+  }
+  return null;
+}
+function mqttPayload(parent, row, key) {
+  const panel = document.createElement('div');
+  panel.className = 'mqtt-payload';
+  parent.append(panel);
+  mqttText('div', `${row.ts} ? ${row.bytes} bytes ? ${row.encoding} ? QoS ${row.qos}` +
+    `${row.retained ? ' ? retained' : ''}${row.truncated ? ' ? preview truncated' : ''}`, panel, 'muted');
+  if (row.encoding === 'UTF-8' && !row.truncated) {
+    let data;
+    try { data = JSON.parse(row.payload); } catch { /* plain text */ }
+    if (data !== undefined) {
+      const decoded = mqttDecoded(row.topic, data);
+      if (decoded) mqttJson(panel, decoded, [key, 'decoded'], 'Decoded ');
+      mqttJson(panel, data, [key, 'json'], 'Payload ');
+      mqttText('pre', row.payload, mqttBranch(panel, JSON.stringify([key, 'raw']), 'Raw text'));
+      return;
+    }
+  }
+  mqttText('pre', row.payload || '(empty payload)', panel);
+}
+function mqttTopics(parent, nodes, path, filter) {
+  for (const [segment, node] of nodes) {
+    const next = [...path, segment];
+    const key = JSON.stringify(next);
+    const branch = mqttBranch(parent, key, segment || '(empty level)', Boolean(filter) || !node.row);
+    if (node.row) mqttPayload(branch, node.row, key);
+    mqttTopics(branch, node.children, next, filter);
+  }
+}
 function renderRawMqtt() {
   const mode = $('#raw-mqtt-mode').value;
   const filter = $('#raw-mqtt-filter').value.trim().toLowerCase();
-  const rows = mqttData?.[mode] || [];
-  const ordered = mode === 'changes' ? [...rows].reverse() :
-    [...rows].sort((a, b) => a.topic.localeCompare(b.topic));
-  const text = ordered.filter(r => r.topic.toLowerCase().includes(filter)).map(r =>
-    `${r.ts}  ${r.topic}\n${r.bytes} bytes · ${r.encoding} · QoS ${r.qos}` +
-    `${r.retained ? ' · retained' : ''}${r.truncated ? ' · preview truncated' : ''}\n` +
-    (r.payload || '(empty payload)')).join('\n\n');
+  const rows = (mqttData?.[mode] || []).filter(r => r.topic.toLowerCase().includes(filter));
   const box = $('#raw-mqtt-data');
-  const shown = text || 'No matching messages yet.';
-  if (box.textContent !== shown) box.textContent = shown;
+  const scroll = box.scrollTop;
+  const fragment = document.createDocumentFragment();
+  if (!rows.length) mqttText('p', 'No matching messages yet.', fragment);
+  else if (mode === 'changes') {
+    [...rows].reverse().forEach(row => {
+      const key = JSON.stringify(['change', row.topic, row.ts, row.payload]);
+      const branch = mqttBranch(fragment, key, `${row.ts} ? ${row.topic}`);
+      mqttPayload(branch, row, key);
+    });
+  } else {
+    const root = new Map();
+    for (const row of rows.sort((a, b) => a.topic.localeCompare(b.topic))) {
+      let children = root, node;
+      const segments = row.topic.split('/');
+      if (segments.length > 32) segments.push(segments.splice(31).join('/'));
+      for (const segment of segments) {
+        if (!children.has(segment)) children.set(segment, {children: new Map()});
+        node = children.get(segment);
+        children = node.children;
+      }
+      node.row = row;
+    }
+    mqttTopics(fragment, root, [], filter);
+  }
+  box.replaceChildren(fragment);
+  box.scrollTop = scroll;
 }
+$('#raw-mqtt-data').addEventListener('click', event => {
+  const summary = event.target.closest('summary');
+  if (!summary) return;
+  const branch = summary.parentElement;
+  mqttExpanded.set(branch.dataset.mqttKey, !branch.open);
+  if (mqttExpanded.size > 1024) mqttExpanded.delete(mqttExpanded.keys().next().value);
+});
 async function tickRawMqtt() {
   if (mqttPending || document.hidden || !$('#raw-mqtt').open ||
       $('#tab-set').classList.contains('hide')) return;
@@ -1109,6 +1218,7 @@ async function tickRawMqtt() {
 $('#raw-mqtt').addEventListener('toggle', tickRawMqtt);
 $('#raw-mqtt-charger').addEventListener('change', () => {
   mqttData = null;
+  mqttExpanded.clear();
   renderRawMqtt();
   tickRawMqtt();
 });

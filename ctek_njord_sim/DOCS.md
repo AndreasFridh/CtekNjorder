@@ -217,10 +217,14 @@ measurement rather than an estimate.
 
 Enable **Raw MQTT monitor** under **Settings → Configuration → Behaviour**,
 restart the add-on, then open **Settings → Raw MQTT topics**. Select a charger
-and filter by topic. **Latest by topic** shows the last message seen per topic;
-**Recent changes** shows recently observed payload changes, newest first. To
-check a physical plug transition, filter on `/update`, unplug and reconnect,
-and compare the timestamped payloads.
+and filter by topic. **Latest by topic** groups the latest messages in an
+expandable topic tree. Open a topic to see its JSON fields and original text.
+Expanded branches stay open during live updates. **Recent changes** shows
+payload changes newest first. The outlet update and `ctek/ng-v2/debug` show
+observed state labels where available; unidentified status bytes remain raw.
+To investigate physical plug detection, compare `/update` and `/debug` before
+and after unplugging and reconnecting the car. These labels do not drive
+session tracking or charging.
 
 The read-only monitor reuses the charger?s existing MQTT connection and
 subscribes to `#` and `$SYS/#` on that connection. If the broker denies the

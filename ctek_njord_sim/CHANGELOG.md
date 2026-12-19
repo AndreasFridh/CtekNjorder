@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.0
+
+- Repeated identical foreign setpoints and overrides no longer flood the live
+  charger log. Setpoint reassertion timing is unchanged.
+- Raw MQTT now shows a live topic tree, expandable JSON and original payloads,
+  with an evidence-based view of outlet State and charger debug messages.
+
 ## 0.26.0
 
 - Raw MQTT diagnostics use the existing charger connection instead of opening

@@ -55,8 +55,11 @@ land. `State: 2` = charging (the only value seen; the car never unplugged).
 ```
 Confirmed charger-published: it kept a metronomic 6 s cadence straight through
 an adapter restart. `ids` is a comma-terminated list of known charger serials.
-`status[0]` tracks `State`. `status[2..3]` vary (`9,64` → `255,63` → `79,82`)
-and remain unidentified — they are not needed for control.
+`status[0]` matched the preceding outlet `State` in all 163 comparable samples
+across the three local captures (all were `2`, so other values are not verified
+here). `status[1]` was always `0` in these captures. `status[2..3]` vary
+(`9,64` → `255,63` → `79,82`); all three fields remain unidentified and are
+not used for control or plug detection.
 
 ### Published by the NANOGRID AIR (we must reproduce)
 

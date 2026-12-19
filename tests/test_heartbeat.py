@@ -50,6 +50,28 @@ def test_activity_distinguishes_pause_echo_from_foreign_override(monkeypatch):
     ]
 
 
+def test_repeat_foreign_minimum_is_quiet_but_every_due_override_is_sent(monkeypatch):
+    from types import SimpleNamespace
+    from app import ctek
+    from app.protocol import Topics
+
+    client = ctek.CtekClient("localhost", dry_run=False)
+    client.topics = Topics("TEST0001", "TEST0002")
+    clock = [100.0]
+    sent = []
+    monkeypatch.setattr(ctek, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(client, "_publish", lambda *args: sent.append(args))
+    client.publish_setpoint(0)
+    for value in (6, "6", 6, 7):
+        clock[0] += 10
+        client._heard_command(value)
+    assert len(sent) == 5
+    lines = client.activity.lines()
+    assert sum("Observed foreign setpoint: 6 A" in line for line in lines) == 1
+    assert sum("Reasserting 0 A over foreign 6 A" in line for line in lines) == 1
+    assert any("Observed foreign setpoint: 7 A" in line for line in lines)
+
+
 def test_reconnect_restores_pause_before_announcing_and_counters_fallback(monkeypatch):
     from app.ctek import CtekClient
 
