@@ -339,9 +339,11 @@ each phase's budget without spending it twice.
 
 **Other MQTT command** on a charger card shows a recent lower setpoint seen on
 its control topic. It is not an acknowledgment, and MQTT does not identify the
-sender. The add-on does not immediately counter a lower command. If stops
-follow meter updates, check for a second controller before attempting to
-change the charger limits. The two meter topic copies are sent about one
+sender. While the add-on's own allowance is positive and its meter data is
+valid, it re-sends that allowance over a lower command, at most every 2 s.
+This counters the charger's built-in balancing. If the meter data becomes
+invalid, charging is disallowed, or the allowance drops below the charger
+minimum, the add-on stops countering and sends 0 A itself. The two meter topic copies are sent about one
 second apart, as in the original adapter captures.
 
 Open **Settings → Live charger log** to investigate an unexpected wake-up. Compare

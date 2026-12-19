@@ -77,6 +77,9 @@ all reported phases at or below 9.3 A. The maintainer confirmed no physical
 Nanogrid Air was installed. This rules out back-to-back copies as a necessary
 trigger and makes charger-local handling the leading hypothesis, but the
 broker exposed no client-count topic or publisher identity.
+The maintainer identified these stops as the charger's own legacy balancing.
+Since 0.31.0 the add-on re-sends its allowance over a lower foreign command,
+but only while that allowance is positive and the meter data is valid.
 
 **`ctek/client/{CB}/sma/adapterinfo`** and **`ctek/nga/{CB}/adapterinfo`** — retained
 ```json

@@ -72,6 +72,30 @@ def test_repeat_foreign_minimum_is_quiet_but_every_due_override_is_sent(monkeypa
     assert any("Observed foreign setpoint: 7 A" in line for line in lines)
 
 
+def test_client_counters_a_stop_only_inside_the_trusted_window(monkeypatch):
+    from types import SimpleNamespace
+    from app import ctek
+    from app.protocol import Topics
+
+    client = ctek.CtekClient("localhost", dry_run=False)
+    client.topics = Topics("TEST0001", "TEST0002")
+    clock = [100.0]
+    sent = []
+    monkeypatch.setattr(ctek, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(client, "_publish", lambda topic, payload: sent.append(payload))
+    client.publish_setpoint(10)
+    clock[0] += 5
+    client._heard_command(0)
+    assert sent == [b"10"], "no trusted window: a stop must stand"
+    client.override_lower_until = clock[0] + 3
+    clock[0] += 5
+    client._heard_command(6)
+    assert sent == [b"10"], "the window expired"
+    client.override_lower_until = clock[0] + 3
+    client._heard_command(0)
+    assert sent == [b"10", b"10"]
+
+
 def test_reconnect_restores_pause_before_announcing_and_counters_fallback(monkeypatch):
     from app.ctek import CtekClient
 
@@ -202,10 +226,18 @@ def test_a_higher_foreign_setpoint_is_countered_at_once():
     assert should_reassert(7, 16, since_last=10.0)
 
 
-def test_a_lower_foreign_setpoint_is_left_alone():
-    # Less current is the safe direction; overriding it is not ours to do.
+def test_a_lower_foreign_setpoint_is_left_alone_without_a_trusted_allowance():
     assert not should_reassert(16, 6, since_last=10.0)
     assert not should_reassert(7, 7, since_last=10.0)
+
+
+def test_the_chargers_own_stop_is_countered_only_with_a_trusted_allowance():
+    # Field log 2026-12-19: the charger answered our meterdata with 0 A
+    # while we offered 10 A with ample headroom, and the car never charged.
+    assert should_reassert(10, 0, since_last=10.0, override_lower=True)
+    assert should_reassert(10, 6, since_last=10.0, override_lower=True)
+    assert not should_reassert(0, 0, since_last=10.0, override_lower=True)
+    assert not should_reassert(10, 0, since_last=REASSERT_EVERY - 0.1, override_lower=True)
 
 
 def test_countering_is_rate_limited():

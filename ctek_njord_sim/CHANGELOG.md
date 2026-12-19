@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.31.0
+
+- Counter the charger's built-in stop and lower commands with our own
+  allowance, but only while it is positive and backed by fresh, valid meter
+  data and the charge-enable gate. The window expires within 3 s if the
+  control loop stops updating it. Our own pauses are unchanged and immediate.
+
 ## 0.30.3
 
 - Documented live evidence of stop commands arriving after the primary meter

@@ -197,7 +197,8 @@ def meter_for_hold(current: list[float]) -> list[float]:
 REASSERT_EVERY = 2.0
 
 
-def should_reassert(ours: int | None, theirs, since_last: float) -> bool:
+def should_reassert(ours: int | None, theirs, since_last: float,
+                    override_lower: bool = False) -> bool:
     """
     A setpoint we did not send has arrived: send ours again straight away?
 
@@ -208,10 +209,11 @@ def should_reassert(ours: int | None, theirs, since_last: float) -> bool:
     overriding our 0 A pause (the car restarted every cycle) and our 7 A
     (the car spiked to 16 A every ten seconds).
 
-    Only a HIGHER value is countered, and at once, so it holds for a fraction
-    of a second instead of until our next heartbeat. A lower one is left
-    alone: less current is always the safe direction, and it is not ours to
-    override.
+    A higher value is always countered. A lower value is countered only
+    when the caller confirms our own positive allowance is backed by fresh,
+    valid meter data: the charger's built-in balancing (field log 2026-12-19)
+    answers our meterdata with 0 A even with ample headroom, stopping the car.
+    Our own fuse calculation still pauses at once when room runs out.
     """
     if ours is None:
         return False
@@ -219,7 +221,9 @@ def should_reassert(ours: int | None, theirs, since_last: float) -> bool:
         theirs = int(theirs)
     except (TypeError, ValueError):
         return False
-    return theirs > ours and since_last >= REASSERT_EVERY
+    if since_last < REASSERT_EVERY or theirs == ours:
+        return False
+    return theirs > ours or (override_lower and ours > 0)
 
 
 class ForeignCommands:

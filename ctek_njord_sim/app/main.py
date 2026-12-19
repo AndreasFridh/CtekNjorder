@@ -395,6 +395,7 @@ class Service:
             for client in self.clients:
                 if client not in bound:
                     self._published.pop(client.id, None)
+                    client.override_lower_until = 0.0
             meter_sent_on_resume = set()
             # Free old allocations before handing that budget to another charger.
             for client in sorted(bound, key=lambda c: self.allocation[c.id] > self._published.get(c.id, 0)):
@@ -419,6 +420,13 @@ class Service:
                 self._sent_at[client.id] = now
             if heartbeat:
                 self._last_control = now
+            # Counter the charger's own lower commands only while our positive
+            # allowance comes from valid meter data and the charge-enable
+            # gate. Short expiry: if the loop stalls, lower commands win.
+            for client in bound:
+                trusted = (permitted and problem is None and current is not None
+                           and self.allocation[client.id] > 0)
+                client.override_lower_until = wall + 3.0 if trusted else 0.0
             self._log_charger_changes(bound, states)
             self._check_overdraw(now, wall, bound, states)
 

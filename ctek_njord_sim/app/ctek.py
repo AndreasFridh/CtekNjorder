@@ -140,6 +140,10 @@ class CtekClient:
         self.topics: Topics | None = None
         self._announced = False
         self._last_reconnect = 0.0
+        # Set by the control loop each tick while our allowance is based on
+        # fresh, valid meter data; lower foreign commands may be countered
+        # only until then.
+        self.override_lower_until = 0.0
         self._connection_generation = 0
         self._meter_mirror: asyncio.TimerHandle | None = None
         self._sent_value: int | None = None
@@ -461,7 +465,9 @@ class CtekClient:
             self.name, value, after)
 
         ours = self._sent_value
-        if ours is not None and protocol.should_reassert(ours, value, now - self._reasserted_at):
+        if ours is not None and protocol.should_reassert(
+                ours, value, now - self._reasserted_at,
+                override_lower=now < self.override_lower_until):
             self._reasserted_at = now
             pair = (ours, value)
             if pair != self._last_logged_override:
