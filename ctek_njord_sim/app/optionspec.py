@@ -102,7 +102,7 @@ SPECS: tuple[Spec, ...] = (
     # --- behaviour ---
     Spec("meter_only_beta", "Meter only (beta)", "bool", "Behaviour", restart=True,
          help="Forward measured current, voltage and power to exactly one charger. "
-              "Configure all six phase sensors and both power sensors. No current "
+              "Needs the three current sensors; voltage and power sensors are optional. No current "
               "commands, sharing, or scheduling; limits stay in the CTEK app. "
               "Turn off Dry run to transmit measurements."),
     Spec("dry_run", "Dry run", "bool", "Behaviour",

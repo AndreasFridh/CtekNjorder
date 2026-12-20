@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.36.1
+
+- Meter only (beta) now works with just the three current sensors. It
+  required three voltage and two power sensors and, without them, sent the
+  charger nothing - so the charger balanced blind and fell back to 6 A.
+  Voltage defaults to 230 V and power is derived from current, as in normal
+  mode; any voltage or power sensor that is configured must still be fresh.
+
+## 0.36.0
+
+- Added **Meter only (beta)**: forwards the meter readings to exactly one
+  charger and never sends a current setpoint, leaving the load balancing to
+  the charger itself.
+
 ## 0.35.0
 
 - Fixed the charger stopping itself while charging. Its built-in balancer

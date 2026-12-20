@@ -132,8 +132,9 @@ only affect the meter data mirrored back to the charger, not the balancing.
 ### 4. Watch it in dry run
 
 **Meter only (beta)** under Behaviour is off by default and requires an add-on restart.
-Enable exactly one charger, configure three current and three voltage sensors and measured
-import/export power in W or kW. Disable Dry run to transmit. The add-on forwards measured
+Enable exactly one charger and configure the three current sensors. Voltage (all three)
+and import/export power in W or kW are optional; without them 230 V and power derived
+from current are sent. Disable Dry run to transmit. The add-on forwards measured
 values (including charging load) in the normal wire units, never writes a current setpoint,
 and stops forwarding if measurements are stale. Set the main fuse and charging limit in
 CTEK; the add-on limits, scheduling, and sharing do not apply in this mode.

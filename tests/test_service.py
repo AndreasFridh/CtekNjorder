@@ -646,3 +646,13 @@ def test_meter_only_forwards_measurements_without_control(tmp_path, monkeypatch)
     svc._meter_only_step(30, 111)
     assert len(forwarded) == 1
     assert "exactly one" in svc.last_error
+    svc.clients.pop()
+
+    # Field, 0.36.0: with no voltage or power sensors nothing was ever sent,
+    # and the charger fell back to 6 A. Current alone is enough.
+    svc.opts.voltage_entities = []
+    svc.opts.power_in_entity = svc.opts.power_out_entity = ""
+    svc._meter_only_step(40, 112)
+    assert svc.last_error is None
+    assert forwarded[-1] == ([19.9, 8.2, 4.1], [230.0] * 3,
+                             sum(c * 230.0 for c in (19.9, 8.2, 4.1)) / 1000.0, 0.0)

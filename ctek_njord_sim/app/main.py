@@ -328,14 +328,19 @@ class Service:
         self._track_sessions(wall, {client.id: client.state.snapshot()}
                              if client.connected.is_set() else {})
         self.alloc_reason = "Meter only (beta): Njord controls charging"
-        extras = [*opts.voltage_entities, opts.power_in_entity, opts.power_out_entity]
+        # Voltage and power are optional: without them the charger gets 230 V
+        # and power derived from current, as in normal mode. Current is what
+        # its balancing acts on; anything configured must be fresh.
+        if opts.voltage_entities and len(opts.voltage_entities) != 3:
+            self.last_error = "Meter only (beta): configure all three voltage sensors or none"
+            return
+        extras = [e for e in [*opts.voltage_entities, opts.power_in_entity,
+                              opts.power_out_entity] if e]
         problem = self._reading_problem(current, wall)
-        if len(opts.voltage_entities) != 3 or not all(extras):
-            problem = "Meter only (beta) requires three voltage and two power sensors"
-        elif self.hass.feed_age(extras) > 0 or any(
+        if problem is None and extras and (self.hass.feed_age(extras) > 0 or any(
             wall - max(self.hass.updated_at.get(e, 0), self.hass.confirmed_at.get(e, 0))
             > opts.stale_timeout for e in extras
-        ):
+        )):
             problem = "Voltage or power meter readings are missing or stale"
         self.last_error = problem
         if problem or not client.connected.is_set() or client.topics is None:
@@ -348,11 +353,14 @@ class Service:
             if value is None or unit not in {"w", "kw"}:
                 return None
             return value / 1000 if unit == "w" else value
-        voltage = [self.hass.value(e) for e in extras[:3]]
+        voltage = ([self.hass.value(e) for e in opts.voltage_entities]
+                   if opts.voltage_entities else [DEFAULT_VOLTAGE] * 3)
         if current is None or any(v is None or not math.isfinite(v) for v in voltage):
             self.last_error = "Missing or invalid phase readings"
             return
-        p_in, p_out = map(power_kw, extras[-2:])
+        p_in = (power_kw(opts.power_in_entity) if opts.power_in_entity
+                else sum(c * v for c, v in zip(current, voltage)) / 1000.0)
+        p_out = power_kw(opts.power_out_entity) if opts.power_out_entity else 0.0
         if p_in is None or p_out is None:
             self.last_error = "Power sensors must report W or kW"
             return
