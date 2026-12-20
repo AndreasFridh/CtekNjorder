@@ -216,12 +216,25 @@ leaves a house baseline of `[4.0, 4.0, 4.0]` A.
 `setpoint` must then snap to the legal set: **0, or 6–16 A**. There is no valid
 value between 1 and 5 — below `MinAllowedCurrent` the only option is to pause.
 
-**This describes the Nanogrid Air, not this add-on.** The subtraction above is
-a feedback loop with a gain of one, and it oscillates on any meter slower than
-the captures' — presumably why the adapter waits three readings before raising.
-The live add-on uses direct, time-aligned headroom instead of replaying the
-Nanogrid Air timing; see `ctek_njord_sim/app/main.py`. The snapping rule
-above is the charger's, and still applies.
+**This describes the balancing, not who does it.** Field tests on
+2026-12-20 settled that the **charger itself** runs this model on the meter
+data it receives, and obeys its own result within about a second:
+
+- Fed the raw meter reading (house *and* car, as a Nanogrid Air sends it)
+  with no setpoints from us, the charger settled on its own limit - 12 A,
+  then 11 A with ~5 A of house load on a 16 A fuse - and charged steadily at
+  ~11.2 A on all three phases.
+- Every earlier attempt to command the current fought that balancing: our
+  setpoint and the charger's own alternated on the control topic, the car
+  cycled between `State` 2, 3 and 4, and after a few minutes it went to
+  `State` 8 and the CTEK app reported an error.
+- Feeding a reading with the car subtracted (0.35.0) made the charger balance
+  against a house that did not exist; the charger does its own subtraction.
+
+So from 1.0.0 the add-on is only the meter: it reports the reading as
+measured and never publishes on `controller/.../current`. The main fuse the
+charger balances against is the one set in the CTEK app. The snapping rule
+above is the charger's own.
 
 ### Phase rotation
 

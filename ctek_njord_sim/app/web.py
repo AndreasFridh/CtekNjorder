@@ -134,17 +134,6 @@ class WebUI:
         if invalid:
             return _json_error("; ".join(invalid))
 
-        # Cross-field checks, the same ones the service enforces at startup.
-        merged = {s.key: getattr(self.service.opts, s.key) for s in optionspec.SPECS}
-        merged.update(changes)
-        if merged["max_charge_current"] > merged["main_fuse"]:
-            return _json_error(
-                f"Max charge current ({merged['max_charge_current']}A) cannot "
-                f"exceed the main fuse ({merged['main_fuse']}A)"
-            )
-
-        # Apply what can take effect now, so the fuse and limits respond
-        # immediately even while a car is charging.
         applied_live = self.service.apply_live_settings(changes)
 
         persisted, warning = False, None

@@ -6,9 +6,9 @@ dashboard shows by default and it needs full resolution.
 
 Long tier: one bucket per minute, last 7 days, persisted to /data so it
 survives an add-on restart. Each bucket keeps the *worst* value it saw - the
-highest house and car current, plus the lowest and highest offered setpoints -
-so a brief spike or pause is still
-visible after downsampling rather than being averaged away.
+highest meter and car current, plus the lowest and highest limit the charger
+chose - so a brief spike or pause is still visible after downsampling rather
+than being averaged away.
 
 Storage is append-only JSONL: roughly 60 bytes once a minute. Home Assistant
 often runs from an SD card, so rewriting a whole file every minute would be a
@@ -99,9 +99,9 @@ class History:
             if self._appended > COMPACT_AT:
                 self._compact()
         except Exception as e:
-            # Losing chart history must never take the balancer down with it.
+            # Losing chart history must never stop meter reporting with it.
             # Deliberately broad: a bad path raises ValueError, not OSError, and
-            # the control loop calling this has no business dying over a chart.
+            # the loop calling this has no business dying over a chart.
             _LOG.warning("Could not persist chart history, continuing without "
                          "it: %s", e)
             self.path = None
@@ -124,7 +124,11 @@ class History:
     # ---------- recording ----------
 
     def add(self, now: float, house, car, setpoint, blocked: bool = False) -> None:
-        """`blocked`: the charge-enable gate was off - charging refused on price."""
+        """
+        `house` is the meter reading, `car` the chargers' draw, `setpoint` the
+        limit the charger's own balancing chose. `blocked` is kept only so rows
+        written by older versions still read back.
+        """
         self.live.append((round(now, 1), house, car, setpoint, bool(blocked)))
 
         bucket = now - (now % BUCKET_SECONDS)

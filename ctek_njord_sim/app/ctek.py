@@ -10,12 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import re
 import threading
 import time
 import uuid
-from collections import deque
 
 import paho.mqtt.client as mqtt
 
@@ -40,15 +38,10 @@ SERIAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$")
 class ChargerState:
     """Latest known state of the charger. Thread-safe."""
 
-    # ~10 minutes of 1 Hz samples: enough to look back to any meter reading,
-    # including a value that stays unchanged while the car charges steadily.
-    HISTORY = 600
-
     def __init__(self):
         self._lock = threading.Lock()
         self.state: int | None = None
         self.current: list[float] = [0.0, 0.0, 0.0]
-        self.history: deque[tuple[float, list[float]]] = deque(maxlen=self.HISTORY)
         self.ev_uses_phase: list[int] = [1, 1, 1]
         self.max_allowed_current: int | None = None
         self.fuse_rating: int | None = None
@@ -57,45 +50,9 @@ class ChargerState:
         self.energy: int | None = None
         self.power: int | None = None
         self.updated_at: float = 0.0
-        # Setpoints on our control topic that we did not send.
-        self.foreign = protocol.ForeignCommands()
-
-    def current_at(self, when: float) -> list[float]:
-        """
-        Never credit a ramp that happened after the estimated meter sample.
-        Before history starts, no part of the reading is known to be EV load.
-        """
-        with self._lock:
-            for stamp, draw in reversed(self.history):
-                if stamp <= when:
-                    return list(draw)
-        return [0.0, 0.0, 0.0]
-
-    def minimum_draw(self, start: float, end: float) -> list[float]:
-        """Credit only the draw present throughout a meter sample window."""
-        with self._lock:
-            low = None
-            for stamp, draw in reversed(self.history):
-                if stamp > end:
-                    continue
-                values = [a if math.isfinite(a) and a > 0 else 0.0 for a in draw]
-                low = values if low is None else [min(a, b) for a, b in zip(low, values)]
-                if stamp <= start:
-                    return low
-        return [0.0, 0.0, 0.0]
-
-    def maximum_draw(self, start: float, end: float) -> list[float]:
-        """The most the car drew at any point a meter sample may come from."""
-        with self._lock:
-            high = None
-            for stamp, draw in reversed(self.history):
-                if stamp > end:
-                    continue
-                values = [a if math.isfinite(a) and a > 0 else 0.0 for a in draw]
-                high = values if high is None else [max(a, b) for a, b in zip(high, values)]
-                if stamp <= start:
-                    return high
-        return high or [0.0, 0.0, 0.0]
+        # The current the charger's own load balancing last settled on.
+        self.setpoint: int | None = None
+        self.setpoint_at: float | None = None
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -104,8 +61,8 @@ class ChargerState:
                 "current": list(self.current),
                 "ev_uses_phase": list(self.ev_uses_phase),
                 "max_allowed_current": self.max_allowed_current,
-                "foreign_setpoint": self.foreign.last_value,
-                "foreign_setpoint_at": self.foreign.last_at,
+                "setpoint": self.setpoint,
+                "setpoint_at": self.setpoint_at,
                 "fuse_rating": self.fuse_rating,
                 "min_allowed_current": self.min_allowed_current,
                 "phase_rotation": self.phase_rotation,
@@ -132,7 +89,6 @@ class CtekClient:
         name: str = "",
         activity: ChargingActivity | None = None,
         raw_mqtt: bool = False,
-        meter_only: bool = False,
     ):
         self.host = host
         self.port = port
@@ -147,7 +103,6 @@ class CtekClient:
         # readable; any stable string appears to work.
         self.adapter_serial = adapter_serial or "40000B00Y0000002"
         self.dry_run = dry_run
-        self.meter_only = meter_only
         self.state = ChargerState()
         self.connected = threading.Event()
         self.monitor = MqttMonitor() if raw_mqtt else None
@@ -156,18 +111,9 @@ class CtekClient:
         self.topics: Topics | None = None
         self._announced = False
         self._last_reconnect = 0.0
-        # Set by the control loop each tick while our allowance is based on
-        # fresh, valid meter data; lower foreign commands may be countered
-        # only until then.
-        self.override_lower_until = 0.0
         self._connection_generation = 0
         self._meter_mirror: asyncio.TimerHandle | None = None
-        self._sent_value: int | None = None
-        self._sent_at = 0.0
         self._clients_seen: str | None = None
-        self._foreign_last: int | None = None
-        self._last_logged_override: tuple[int, int] | None = None
-        self._reasserted_at = -1e9
 
         cid = f"ctek-ha-sim-{uuid.uuid4().hex[:8]}"
         self._c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=cid,
@@ -268,11 +214,6 @@ class CtekClient:
 
         if self.monitor is None or self._raw_status.startswith("Wildcard"):
             self._subscribe_topics()
-        # A broker reconnect is not a fresh allowance. Restore a known pause
-        # before meter/adapter announcements, without replaying a positive offer.
-        self._reasserted_at = -1e9
-        if self._sent_value == 0 and not self.dry_run:
-            self.publish_setpoint(0)
         self.announce()
 
     def _subscribe_topics(self) -> None:
@@ -343,8 +284,7 @@ class CtekClient:
 
         st = self.state
         if topic == t.control_current:
-            if not msg.retain:
-                self._heard_command(payload)
+            self._heard_setpoint(payload, msg.retain)
             return
         with st._lock:
             if topic == t.outlet_update:
@@ -354,7 +294,6 @@ class CtekClient:
                 st.ev_uses_phase = parsed["ev_uses_phase"]
                 st.max_allowed_current = parsed["max_allowed_current"]
                 st.updated_at = time.time()
-                st.history.append((st.updated_at, list(st.current)))
             elif topic == t.outlet_config:
                 parsed = protocol.parse_outlet_config(payload)
                 st.fuse_rating = parsed["fuse_rating"]
@@ -373,8 +312,30 @@ class CtekClient:
 
     # ---------- outbound ----------
 
+    def _heard_setpoint(self, value, retained: bool) -> None:
+        """
+        The charger's own load balancing settled on a current.
+
+        It answers every meterdata message on the control topic. A change is
+        worth a line in the activity log: it is the charger reacting to the
+        house load we reported.
+        """
+        try:
+            amps = int(value)
+        except (TypeError, ValueError):
+            return
+        now = time.time()
+        with self.state._lock:
+            previous = self.state.setpoint
+            self.state.setpoint, self.state.setpoint_at = amps, now
+        if amps != previous and not retained:
+            self.activity.add(self.name, f"Charger limit: {amps} A"
+                              + (f" (was {previous} A)" if previous is not None else ""))
+            _LOG.info("[%s] charger limit %sA", self.name, amps)
+
     def _publish(self, topic: str, payload: bytes, retain: bool = False) -> None:
-        if self.meter_only and self.topics and topic == self.topics.control_current:
+        if self.topics is not None and topic == self.topics.control_current:
+            # Never command the charger: it does its own load balancing.
             return
         if self.dry_run:
             _LOG.info("[DRY-RUN] would publish %s %s%s",
@@ -429,73 +390,3 @@ class CtekClient:
         if (self.connected.is_set() and self._connection_generation == generation
                 and self.dry_run == was_dry_run):
             self._publish(topic, payload)
-
-    def publish_setpoint(self, amps: int) -> None:
-        """The one message that actually steers the charger."""
-        if self.topics is None or self.meter_only:
-            return
-        if amps == 0 and self._meter_mirror is not None:
-            self._meter_mirror.cancel()
-            self._meter_mirror = None
-        if amps != self._sent_value or self.dry_run:
-            # Heartbeat repeats of the same value are not news.
-            self.activity.add(self.name, f"{'Dry run: would send' if self.dry_run else 'Sent'} {amps} A")
-        if not self.dry_run:
-            with self.state._lock:
-                self.state.foreign.sent(time.time(), amps)
-            (_LOG.info if amps != self._sent_value else _LOG.debug)(
-                "[%s] sent setpoint %sA", self.name, amps)
-            self._sent_value, self._sent_at = amps, time.time()
-        self._publish(self.topics.control_current, protocol.control_current_payload(amps))
-
-    def _heard_command(self, value) -> None:
-        """
-        A setpoint on our control topic that we may not have sent.
-
-        In practice the charger's own load balancing, answering each meterdata
-        message we publish - expected, and countered when it asks for more
-        than we allow (see `protocol.should_reassert` and PROTOCOL.md). Its
-        timing relative to our own commands is logged, since that is what
-        told it apart from a second controller.
-        """
-        now = time.time()
-        with self.state._lock:
-            foreign = self.state.foreign.seen(now, value)
-        if not foreign:
-            return
-        value = int(value)
-        changed = value != self._foreign_last
-        if changed:
-            self.activity.add(self.name, f"Observed foreign setpoint: {value} A")
-            self._last_logged_override = None
-        self._foreign_last = value
-        if self._sent_value is None:
-            after = "before we have sent anything"
-        else:
-            after = f"{now - self._sent_at:.1f}s after our last command ({self._sent_value}A)"
-        if self.dry_run:
-            _LOG.debug("[%s] foreign setpoint %sA, %s (dry run: expected)",
-                      self.name, value, after)
-            return
-
-        # Logged at info when it changes, debug when it repeats: it arrives
-        # every ten seconds for as long as we feed the charger meter data.
-        (_LOG.info if changed else _LOG.debug)(
-            "[%s] foreign setpoint %sA on our control topic, %s",
-            self.name, value, after)
-
-        if self.meter_only:
-            return
-        ours = self._sent_value
-        if ours is not None and protocol.should_reassert(
-                ours, value, now - self._reasserted_at,
-                override_lower=now < self.override_lower_until):
-            self._reasserted_at = now
-            pair = (ours, value)
-            if pair != self._last_logged_override:
-                self.activity.add(self.name, f"Reasserting {ours} A over foreign {value} A")
-                self._last_logged_override = pair
-            with self.state._lock:
-                self.state.foreign.sent(now, ours)
-            self._publish(self.topics.control_current, protocol.control_current_payload(ours))
-            _LOG.debug("[%s] re-asserted %sA over foreign %sA", self.name, ours, value)

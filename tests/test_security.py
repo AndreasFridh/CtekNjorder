@@ -107,8 +107,8 @@ def test_coerce_still_accepts_a_genuine_new_password():
     ("main_fuse", 0),          # below the schema minimum
     ("main_fuse", 999),        # above it
     ("main_fuse", ""),         # empty
-    ("safety_margin", 99),
-    ("phase_rotation", "'; DROP TABLE"),
+    ("stale_timeout", 99999),
+    ("log_level", "'; DROP TABLE"),
     ("current_entities", ["only", "two"]),
 ])
 def test_out_of_range_and_junk_values_are_refused(key, value):

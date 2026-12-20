@@ -1,9 +1,9 @@
 """
-The Service's delayed control loop and dashboard snapshot.
+The Service: reporting the meter to the charger, and the dashboard snapshot.
 
-`snapshot()` runs on every web UI poll, concurrently with the control loop, so
-it must be a pure read: anything it mutates races the loop that actually
-controls the chargers.
+The add-on never commands a current - the charger balances its own load
+against the meter we report. `snapshot()` runs on every web UI poll,
+concurrently with the meter loop, so it must be a pure read.
 """
 import os
 import sys
@@ -42,34 +42,20 @@ def test_settings_post_works_without_legacy_fallback_option(tmp_path, monkeypatc
         async with TestClient(TestServer(svc.web.build())) as client:
             headers = {CSRF_HEADER: "1"}
             response = await client.post("/api/settings", headers=headers,
-                                         json={"values": {"safety_margin": 2}})
+                                         json={"values": {"main_fuse": 20}})
             assert response.status == 200
             assert (await response.json())["persisted"] is True
-            assert svc.opts.safety_margin == 2
-            assert saved == [{"safety_margin": 2.0}]
+            assert svc.opts.main_fuse == 20
+            assert saved == [{"main_fuse": 20}]
 
+            # Removed options are not settable any more.
             response = await client.post("/api/settings", headers=headers,
-                                         json={"values": {"main_fuse": 10}})
-            assert response.status == 400
-            assert "cannot exceed the main fuse" in (await response.json())["error"]
-            assert len(saved) == 1
+                                         json={"values": {"meter_only_beta": True,
+                                                          "max_charge_current": 6}})
+            assert response.status == 200
+            assert saved[-1] == {}
 
     asyncio.run(exercise())
-
-
-def test_snapshot_exposes_foreign_stop_separately_from_offer(tmp_path, monkeypatch):
-    from app.protocol import Topics
-
-    svc = service(tmp_path, monkeypatch)
-    client = svc.clients[0]
-    client.topics = Topics("TEST0001", "TEST0002")
-    client.connected.set()
-    svc.allocation[client.id] = 10
-    client._heard_command(0)
-    row = svc.snapshot()["chargers"][0]
-    assert row["allocated"] == 10
-    assert row["foreign_setpoint"] == 0
-    assert row["foreign_setpoint_age"] is not None
 
 
 def test_raw_mqtt_endpoint_is_opt_in_and_restricted(tmp_path, monkeypatch):
@@ -153,21 +139,7 @@ def test_raw_mqtt_on_control_client_falls_back_if_wildcard_is_denied(monkeypatch
     assert "denied" in client.raw_snapshot()["status"]
 
 
-def test_meter_draw_uses_each_rotated_phase_before_the_lag_cutoff(tmp_path, monkeypatch):
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.updated_at.update(a=110, b=120, c=90)
-    client = svc.clients[0]
-    client.state.history.extend([(100, [1, 2, 3]), (101, [4, 5, 6]), (111, [7, 8, 9])])
-    state = {"phase_rotation": "STR", "age": 0}
-    for lag in (0, 5, 10):
-        svc.opts.meter_lag = lag
-        assert svc._meter_draw(client, state, svc._meter_samples(), 120) == [3, 4, 0]
-    svc.opts.meter_lag = 20
-    assert svc._meter_draw(client, state, svc._meter_samples(), 120) == [0, 1, 0]
-
-
-def test_confirmed_quiet_phase_is_usable_without_crediting_old_ev_draw(tmp_path, monkeypatch):
+def test_confirmed_quiet_phase_is_usable_not_stale(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch)
     svc.opts.current_entities = ["a", "b", "c"]
     svc.hass.entity_ids = svc.opts.current_entities
@@ -185,388 +157,12 @@ def test_confirmed_quiet_phase_is_usable_without_crediting_old_ev_draw(tmp_path,
     assert svc._reading_problem(current, 200) is None
     assert svc._reading_problem(current, 231).startswith("L1")
     assert svc.hass.updated_at["a"] == 100
-    client = svc.clients[0]
-    state = {"phase_rotation": "RST", "age": 0}
-    # No charger history reaching back to the sample: nothing is credited.
-    client.state.history.append((95, [6, 0, 0]))
-    assert svc._meter_draw(client, state, svc._meter_samples(), 200) == [0, 0, 0]
-    # Field, 0.34.1: a car charging steadily kept L1-L3 unchanged for 60 s, so
-    # its 9.2 A was counted as house load and the charge was paused at 0 A.
-    # Credit what it held throughout since the sample - the lowest draw.
-    client.state.history.clear()
-    client.state.history.extend([(80, [9.2, 0, 0]), (120, [9.1, 0, 0]), (190, [9.3, 0, 0])])
-    assert svc._meter_draw(client, state, svc._meter_samples(), 200) == [9.1, 0, 0]
 
 
-def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monkeypatch):
-    import asyncio
-    import time
-    from types import SimpleNamespace
-    from app import main
-
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.connected = True
-    svc.opts.meter_interval = 1
-    client = svc.clients[0]
-    client.connected.set()
-    client.topics = object()
-    client.state.fuse_rating = 10
-    sent, publications = [], []
-    clock = [1000.0]
-
-    def publish_setpoint(offer):
-        sent.append(offer)
-        publications.append((clock[0], "offer", offer))
-
-    client.publish_setpoint = publish_setpoint
-    client.publish_meter_data = lambda current, *_: publications.append((clock[0], "meter", min(current)))
-    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-    observed = []
-
-    class Done(Exception):
-        pass
-
-    async def tick(_):
-        if sent:
-            observed.append((svc.allocation[client.id], svc.alloc_reason))
-        t = int(clock[0] - 1000)
-        if t == 72:
-            raise Done
-        clock[0] += 1
-        # The car follows commands immediately; the meter sees it 10 s later.
-        client.state.current = [svc.allocation[client.id]] * 3
-        client.state.updated_at = time.time()
-        client.state.history.append((clock[0], client.state.current))
-        delayed = client.state.current_at(clock[0] - 10)[0]
-        # After the resume the readings briefly show extra room. Do not
-        # increase the first offer while the car is still starting.
-        other = 10.1 if t == 25 else (2.0 if t < 2 or 27 <= t < 30 else 9.0)
-        for eid, load in zip(svc.opts.current_entities, [1.0, other, 1.0]):
-            if eid == "b" and 31 <= t < 70:
-                continue
-            svc.hass.values[eid] = load + delayed
-            svc.hass.raw[eid] = str(load + delayed)
-            svc.hass.updated_at[eid] = clock[0]
-
-    loop = SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    # Start at the minimum and rise 2 A per meter report; cuts are immediate.
-    expected = [6, 8] + [7] * 23 + [0] + [6, 8, 10, 10] + [7] * 31 + [0] * 9 + [6, 7]
-    assert [offer for offer, _ in observed] == expected
-    assert 'L2 meter value has not been confirmed' in observed[61][1]
-    assert [event[1:] for event in publications if event[0] == 1026] == [
-        ("offer", 0), ("meter", 100.0),
-    ]
-    for stamp in (1027, 1071):
-        events = [event[1:] for event in publications if event[0] == stamp]
-        assert [kind for kind, _ in events] == ["meter", "offer"]
-        assert events[0][1] < 100
-        assert events[1][1] == 6
-
-
-def test_delayed_low_reading_does_not_credit_a_recent_ev_ramp(tmp_path, monkeypatch):
-    import asyncio
-    import time
-    from types import SimpleNamespace
-    from app import main
-
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.connected = True
-    client = svc.clients[0]
-    client.connected.set()
-    client.topics = object()
-    client.state.updated_at = time.time()
-    cid = client.id
-    svc.allocation[cid] = svc._published[cid] = 7
-    svc._last_control = 999.0
-    sent = []
-    client.publish_setpoint = sent.append
-    client.publish_meter_data = lambda *_: None
-    clock = [1000.0]
-    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-    client.state.history.extend([(980.0, [0.0] * 3), (990.0, [7.0] * 3)])
-
-    class Done(Exception):
-        pass
-
-    async def tick(_):
-        if clock[0] == 1002:
-            raise Done
-        # First report is really from before the ramp. Then real house load rises.
-        value = 9.0 if clock[0] == 1000 else 17.1
-        for eid in svc.opts.current_entities:
-            svc.hass.values[eid] = value
-            svc.hass.raw[eid] = str(value)
-            svc.hass.updated_at[eid] = clock[0]
-        clock[0] += 1
-
-    loop = SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert sent == [0], "do not raise against the delayed low report; pause on the overload"
-
-
-def test_ramp_seen_early_by_the_meter_does_not_stop_the_car(tmp_path, monkeypatch):
-    # Field, 0.31.0: the car ramped to its 8-11 A offer and the next report
-    # (less than the assumed 10 s lag after the ramp) already contained it.
-    # Counted as house load, it left < 6 A and every charge stopped at once.
-    import asyncio
-    import time
-    from types import SimpleNamespace
-    from app import main
-
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.connected = True
-    client = svc.clients[0]
-    client.connected.set()
-    client.topics = object()
-    client.state.updated_at = time.time()
-    client.state.current = [9.0] * 3
-    cid = client.id
-    svc.allocation[cid] = svc._published[cid] = 9
-    svc._last_control = 999.0
-    sent = []
-    client.publish_setpoint = sent.append
-    client.publish_meter_data = lambda *_: None
-    clock = [1000.0]
-    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-    client.state.history.extend([(985.0, [0.5] * 3), (994.0, [9.0] * 3)])
-    svc._settled_other = [1.0, 6.0, 1.0]
-    reading = [10.0, 15.0, 10.0]
-
-    class Done(Exception):
-        pass
-
-    async def tick(_):
-        if clock[0] == 1002:
-            raise Done
-        for eid, load in zip(svc.opts.current_entities, reading):
-            svc.hass.values[eid] = load
-            svc.hass.raw[eid] = str(load)
-            svc.hass.updated_at[eid] = clock[0]
-        clock[0] += 1
-
-    loop = SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert 0 not in sent and svc.allocation[cid] == 9
-
-    # A reading over the fuse that includes the car steps down to what the
-    # house really leaves, rather than stopping the car.
-    reading[:] = [10.0, 17.0, 10.0]
-    clock[0] = 1000.0
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert sent == [8], "17 A on L2 minus the car's 9 A leaves 8 A, not a pause"
-    svc.allocation[cid] = svc._published[cid] = 9
-    svc._settled_other = [1.0, 6.0, 1.0]
-    sent.clear()
-    reading[:] = [10.0, 15.0, 10.0]
-
-    # A house load rising on one phase is not mistaken for the car.
-    reading[1] = 22.0
-    clock[0] = 1000.0
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert sent[-1] == 0
-
-
-def test_offer_changes_only_when_a_new_meter_report_arrives(tmp_path, monkeypatch):
-    import asyncio
-    import time
-    from types import SimpleNamespace
-    from app import main
-
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.connected = True
-    client = svc.clients[0]
-    client.connected.set()
-    client.topics = object()
-    client.state.updated_at = time.time()
-    cid = client.id
-    svc.allocation[cid] = svc._published[cid] = 6
-    svc._last_control = 999.0
-    offers = []
-    client.publish_setpoint = lambda amps: None
-    client.publish_meter_data = lambda *_: None
-    clock = [1000.0]
-    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-
-    class Done(Exception):
-        pass
-
-    async def tick(_):
-        offers.append(svc.allocation[cid])
-        if clock[0] == 1012:
-            raise Done
-        if clock[0] in (1000, 1010):    # one meter report every 10 s
-            for eid in svc.opts.current_entities:
-                svc.hass.values[eid] = 5.0
-                svc.hass.raw[eid] = "5.0"
-                svc.hass.updated_at[eid] = clock[0]
-        clock[0] += 1
-
-    loop = SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert offers[1:11] == [8] * 10, "one 2 A step, then nothing until the next report"
-    assert offers[-1] == 10
-
-
-def test_charger_is_shown_house_load_without_its_own_car(tmp_path, monkeypatch):
-    # Field, 0.34.2: meter L2 19.9 A while the car drew 11.3 A. Fed the raw
-    # reading, the charger's own balancer answered 0 A and stopped the car.
-    import asyncio
-    import time
-    from types import SimpleNamespace
-    from app import main
-
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.opts.meter_interval = 1
-    svc.opts.current_entities = ["a", "b", "c"]
-    svc.hass.connected = True
-    client = svc.clients[0]
-    client.connected.set()
-    client.topics = object()
-    client.state.updated_at = time.time()
-    client.state.current = [11.3] * 3
-    client.state.history.extend([(900.0, [11.3] * 3), (990.0, [11.3] * 3)])
-    cid = client.id
-    svc.allocation[cid] = svc._published[cid] = 8
-    svc._last_control = 999.0
-    meters = []
-    client.publish_setpoint = lambda amps: None
-    client.publish_meter_data = lambda current, *_: meters.append(current)
-    clock = [1000.0]
-    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
-
-    class Done(Exception):
-        pass
-
-    async def tick(_):
-        if clock[0] == 1001:
-            raise Done
-        for eid, value in zip(svc.opts.current_entities, [11.7, 19.9, 12.9]):
-            svc.hass.values[eid] = value
-            svc.hass.raw[eid] = str(value)
-            svc.hass.updated_at[eid] = clock[0]
-        clock[0] += 1
-
-    loop = SimpleNamespace(time=lambda: clock[0])
-    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
-    try:
-        asyncio.run(svc.control_loop())
-    except Done:
-        pass
-    assert svc.allocation[cid] == 7
-    assert meters == [[0.4, 8.6, 1.6]], "house load, so the charger cannot answer 0 A"
-
-
-def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.hass.connected = True
-    svc.last_baseline = [0.7, 10.6, 0.2]
-    assert svc.snapshot()["chargers"][0]["available"] == 0
-    svc.last_baseline[1] = 9.5
-    assert svc.snapshot()["chargers"][0]["available"] == 6
-
-
-def test_allowance_reserves_all_three_phases_even_for_a_one_phase_car(tmp_path, monkeypatch):
-    svc = service(tmp_path, monkeypatch)
-    svc.opts.main_fuse = 16
-    svc.opts.safety_margin = 0
-    svc.hass.connected = True
-    svc.clients[0].state.ev_uses_phase = [1, 0, 0]
-    svc.last_baseline = [0.7, 10.6, 0.2]
-    assert svc.snapshot()["chargers"][0]["available"] == 0
-
-
-def test_a_snapshot_before_the_first_control_step_does_not_fail(tmp_path, monkeypatch):
-    # /api/state used to raise until the regulator had stepped once, which it
-    # cannot do before a charger is bound and the meter has reported.
+def test_a_snapshot_before_the_first_report_does_not_fail(tmp_path, monkeypatch):
     snap = service(tmp_path, monkeypatch).snapshot()
-    assert snap["meter"]["last_step_age"] is None
-
-
-def test_the_snapshot_does_not_judge_demand(tmp_path, monkeypatch):
-    svc = service(tmp_path, monkeypatch)
-    calls = []
-    svc.demand.wants_current = lambda *a, **k: calls.append(a) or True
-    svc.snapshot()
-    assert calls == [], "judging demand from the UI can swallow a car arriving"
-
-
-def _st(drawn):
-    return {"current": [drawn] * 3, "state": 2, "max_allowed_current": 16}
-
-
-def test_a_car_drawing_through_its_setpoint_is_flagged(tmp_path, monkeypatch):
-    # Field chart: allowed 7 A, car spiking to 13-16 A.
-    from types import SimpleNamespace
-    svc = service(tmp_path, monkeypatch)
-    c = SimpleNamespace(id="a", name="Garage")
-    svc.allocation = {"a": 7}
-    svc._alloc_changed_at = {"a": 0.0}
-    svc._check_overdraw(100.0, 100.0, [c], {"a": _st(15.0)})
-    assert "a" not in svc.overdraw, "a moment is not an override"
-    svc._check_overdraw(103.0, 103.0, [c], {"a": _st(15.0)})
-    assert svc.overdraw["a"] == 103.0
-
-
-def test_a_car_still_following_a_cut_is_not_overdraw(tmp_path, monkeypatch):
-    # Cut from 16 to 7 A: the car has up to 5 s to follow.
-    from types import SimpleNamespace
-    svc = service(tmp_path, monkeypatch)
-    c = SimpleNamespace(id="a", name="Garage")
-    svc.allocation = {"a": 7}
-    svc._alloc_changed_at = {"a": 100.0}
-    for t in (100.0, 102.0, 104.5):
-        svc._check_overdraw(t, t, [c], {"a": _st(15.0)})
-    assert "a" not in svc.overdraw
-
-
-def test_jitter_and_ramp_downs_are_not_overdraw(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    svc = service(tmp_path, monkeypatch)
-    c = SimpleNamespace(id="a", name="Garage")
-    svc.allocation = {"a": 7}
-    svc._alloc_changed_at = {"a": 0.0}
-    for t, drawn in ((100.0, 8.5), (102.0, 15.0), (103.0, 7.2), (104.0, 15.0)):
-        svc._check_overdraw(t, t, [c], {"a": _st(drawn)})
-    assert "a" not in svc.overdraw
+    assert snap["meter"]["sent"] is None
+    assert snap["chargers"][0]["setpoint"] is None
 
 
 # ---------- entities published to Home Assistant ----------
@@ -603,56 +199,144 @@ def test_entity_ids_come_from_the_charger_name():
     assert Service._slug("Garage") == "garage"
     assert Service._slug("Gården Väst #2") == "garden_vast_2"
 
-def test_meter_only_forwards_measurements_without_control(tmp_path, monkeypatch):
+
+
+# ---------- reporting the meter ----------
+
+def _wired(tmp_path, monkeypatch):
+    """A service with one bound charger and a live three-phase meter."""
     from app.protocol import Topics
 
     svc = service(tmp_path, monkeypatch)
-    svc.meter_only = True
     client = svc.clients[0]
-    client.meter_only = True
     client.dry_run = False
     client.connected.set()
     client.topics = Topics("TEST0001", "TEST0002")
     svc.opts.current_entities = ["a", "b", "c"]
-    svc.opts.voltage_entities = ["x", "y", "z"]
-    svc.opts.power_in_entity, svc.opts.power_out_entity = "p", "q"
     svc.hass.connected = True
-    svc.hass.values = dict(zip("abcxyzpq", [19.9, 8.2, 4.1, 229.4, 230.1, 231.2, 5100, 0.25]))
-    svc.hass.units = {"p": "W", "q": "kW"}
-    svc.hass.updated_at = dict.fromkeys("abcxyzpq", 100.0)
-    svc.hass.raw = {k: str(v) for k, v in svc.hass.values.items()}
-    forwarded = []
-    written = []
-    monkeypatch.setattr(client, "publish_meter_data", lambda *args: forwarded.append(args))
+    for eid, amps in zip("abc", [19.9, 8.2, 4.1]):
+        svc.hass.values[eid] = amps
+        svc.hass.raw[eid] = str(amps)
+        svc.hass.updated_at[eid] = 100.0
+    return svc, client
+
+
+def test_the_real_meter_reading_is_reported_and_no_setpoint_ever(tmp_path, monkeypatch):
+    # Field, 2026-12-20: every attempt to steer the charger fought its own
+    # balancing and stopped the car. Fed the real meter it charged steadily,
+    # including its own draw - so that is exactly what is reported.
+    svc, client = _wired(tmp_path, monkeypatch)
+    client.state.current = [11.3, 11.3, 11.2]
+    client.state.updated_at = __import__("time").time()
+    reported, written = [], []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: reported.append(args))
     monkeypatch.setattr(client._c, "publish", lambda *args, **kwargs: written.append(args))
 
-    svc._meter_only_step(10, 100)
-    svc._meter_only_step(11, 101)  # Normal reporting cadence still applies.
-    assert forwarded == [([19.9, 8.2, 4.1], [229.4, 230.1, 231.2], 5.1, 0.25)]
+    svc.meter_step(10, 100)
+    svc.meter_step(11, 101)              # the meter interval still applies
+    assert reported == [([19.9, 8.2, 4.1], [230.0] * 3,
+                         sum(c * 230.0 for c in (19.9, 8.2, 4.1)) / 1000.0, 0.0)]
 
-    client.publish_setpoint(0)
-    client._sent_value = 10
-    client.override_lower_until = float("inf")
-    client._heard_command(0)
     client._publish(client.topics.control_current, b"16")
-    assert not written
+    assert not written, "the control topic is never written"
 
-    svc.hass.updated_at["p"] = 20
-    svc._meter_only_step(20, 110)
-    assert len(forwarded) == 1
-    assert "stale" in svc.last_error
 
-    svc.clients.append(client)
-    svc._meter_only_step(30, 111)
-    assert len(forwarded) == 1
-    assert "exactly one" in svc.last_error
-    svc.clients.pop()
+def test_measured_voltage_and_power_are_used_when_configured(tmp_path, monkeypatch):
+    svc, client = _wired(tmp_path, monkeypatch)
+    svc.opts.voltage_entities = ["x", "y", "z"]
+    svc.opts.power_in_entity, svc.opts.power_out_entity = "p", "q"
+    for eid, value in zip("xyzpq", [229.4, 230.1, 231.2, 5100, 0.25]):
+        svc.hass.values[eid] = value
+        svc.hass.raw[eid] = str(value)
+        svc.hass.updated_at[eid] = 100.0
+    svc.hass.units = {"p": "W", "q": "kW"}
+    reported = []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: reported.append(args))
+    svc.meter_step(10, 100)
+    assert reported == [([19.9, 8.2, 4.1], [229.4, 230.1, 231.2], 5.1, 0.25)]
 
-    # Field, 0.36.0: with no voltage or power sensors nothing was ever sent,
-    # and the charger fell back to 6 A. Current alone is enough.
-    svc.opts.voltage_entities = []
-    svc.opts.power_in_entity = svc.opts.power_out_entity = ""
-    svc._meter_only_step(40, 112)
-    assert svc.last_error is None
-    assert forwarded[-1] == ([19.9, 8.2, 4.1], [230.0] * 3,
-                             sum(c * 230.0 for c in (19.9, 8.2, 4.1)) / 1000.0, 0.0)
+
+def test_a_stale_meter_is_not_reported(tmp_path, monkeypatch):
+    # Better the charger falls back to its own safe behaviour than balances
+    # against a number that is no longer true.
+    svc, client = _wired(tmp_path, monkeypatch)
+    reported = []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: reported.append(args))
+    svc.meter_step(10, 100 + svc.opts.stale_timeout + 1)
+    assert reported == []
+    assert "L1" in svc.meter_problem
+    assert any("Not reporting" in line for line in svc.activity.lines())
+
+    svc.opts.power_in_entity = "p"         # configured but never seen
+    svc.meter_step(20, 100)
+    assert reported == [] and "power" in svc.meter_problem
+
+
+def test_the_chargers_own_limit_is_shown_not_countered(tmp_path, monkeypatch):
+    svc, client = _wired(tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(client._c, "publish", lambda *args, **kwargs: sent.append(args))
+    client._heard_setpoint(11, retained=False)
+    client._heard_setpoint(11, retained=False)
+    client._heard_setpoint(0, retained=False)
+    assert sent == []
+    lines = [line.split("Garage: ")[1] for line in client.activity.lines()]
+    assert lines == ["Charger limit: 11 A", "Charger limit: 0 A (was 11 A)"]
+    snap = svc.snapshot()
+    assert snap["chargers"][0]["setpoint"] == 0
+    assert snap["charger_limit"] == 0
+
+    # The charger only answers our meter data. Once reporting stops its last
+    # answer is no longer a decision, and must not be shown as one.
+    client.state.setpoint_at -= svc.opts.stale_timeout + 1
+    snap = svc.snapshot()
+    assert snap["chargers"][0]["setpoint"] is None
+    assert snap["charger_limit"] is None
+
+
+def test_nothing_counts_as_reported_in_dry_run(tmp_path, monkeypatch):
+    svc, client = _wired(tmp_path, monkeypatch)
+    client.dry_run = True
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: None)
+    svc.meter_step(10, 100)
+    assert svc.snapshot()["meter"]["sent"] is None
+    client.dry_run = False
+    svc.meter_step(30, 100)
+    assert svc.snapshot()["meter"]["sent"] == [19.9, 8.2, 4.1]
+
+
+def test_snapshot_splits_the_meter_into_house_and_car(tmp_path, monkeypatch):
+    import time
+    svc, client = _wired(tmp_path, monkeypatch)
+    client.state.current = [11.3, 11.3, 11.2]
+    client.state.phase_rotation = "STR"   # charger phase 1 is meter L2
+    client.state.updated_at = time.time()
+    svc.last_house = [19.9, 8.2, 4.1]
+    meter = svc.snapshot()["meter"]
+    assert meter["cars"] == [11.2, 11.3, 11.3]
+    assert [round(v, 1) for v in meter["house"]] == [8.7, 0.0, 0.0]
+
+
+def test_meter_mirror_is_staggered(monkeypatch):
+    from types import SimpleNamespace
+    from app import ctek
+    from app.protocol import Topics
+
+    client = ctek.CtekClient("localhost", dry_run=False)
+    client.topics = Topics("TEST0001", "TEST0002")
+    client.connected.set()
+    sent, pending = [], []
+
+    def schedule(delay, callback, *args):
+        assert delay == 1.0
+        pending.append(lambda: callback(*args))
+        return SimpleNamespace(cancel=lambda: None)
+
+    loop = SimpleNamespace(call_later=schedule)
+    monkeypatch.setattr(ctek, "asyncio", SimpleNamespace(get_running_loop=lambda: loop))
+    monkeypatch.setattr(client, "_publish", lambda topic, payload: sent.append(topic))
+    primary, mirror = client.topics.meter_data_topics
+    client.publish_meter_data([5.4] * 3, [230.0] * 3, 3.7)
+    assert sent == [primary]
+    pending[-1]()
+    assert sent == [primary, mirror]

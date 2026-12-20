@@ -7,7 +7,7 @@ add-on with dry_run disabled - including overload scenarios we cannot safely
 produce in a real house - without touching real hardware.
 
 Models the car too: it ramps toward whatever setpoint we are commanded, so the
-loop between balancer and charger actually closes.
+loop between meter and charger actually closes.
 
   python tools/mock_charger.py --port 18830
 """

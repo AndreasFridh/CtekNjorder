@@ -1,10 +1,9 @@
 name: CtekNjorder
-version: "0.36.1"
+version: "1.0.0"
 slug: ctek_njord_sim
 description: >-
-  Replaces the CTEK Nanogrid Air. Impersonates the adapter on the charger's own
-  MQTT broker and load-balances EV charging against real-time current from
-  Home Assistant.
+  Replaces the CTEK Nanogrid Air. Reports your meter's per-phase current from
+  Home Assistant to the charger, which balances its own load against it.
 url: https://github.com/AndreasFridh/CtekNjorder
 arch:
   - aarch64
@@ -29,7 +28,6 @@ options:
       port: 1883
       serial: ""
       enabled: true
-  allocation_strategy: optimal
   charger_host: ""
   charger_port: 1883
   charger_username: ""
@@ -37,9 +35,6 @@ options:
   charger_serial: ""
   adapter_serial: ""
   main_fuse: 25
-  max_charge_current: 16
-  safety_margin: 1.0
-  phase_rotation: "RST"
   current_entities:
     - ""
     - ""
@@ -47,15 +42,11 @@ options:
   voltage_entities: []
   power_in_entity: ""
   power_out_entity: ""
-  charge_enable_entity: ""
   price_entity: ""
   currency: "SEK"
   stale_timeout: 30
-  meter_lag: 0
   ping_interval: 30
-  control_interval: 15
   meter_interval: 10
-  meter_only_beta: false
   dry_run: true
   restrict_api: true
   raw_mqtt: false
@@ -69,7 +60,7 @@ schema:
       serial: str?
       enabled: bool?
       plug_entity: str? # Legacy saved option; ignored by the add-on.
-  allocation_strategy: list(optimal|even)
+  allocation_strategy: list(optimal|even)? # Legacy saved option; no longer used.
   charger_host: str?
   charger_port: port
   charger_username: str?
@@ -77,16 +68,16 @@ schema:
   charger_serial: str?
   adapter_serial: str?
   main_fuse: int(6,125)
-  max_charge_current: int(6,32)
-  safety_margin: float(0,10)
-  phase_rotation: list(RST|RTS|SRT|STR|TRS|TSR)
+  max_charge_current: int(6,32)? # Legacy saved option; no longer used.
+  safety_margin: float(0,10)? # Legacy saved option; no longer used.
+  phase_rotation: list(RST|RTS|SRT|STR|TRS|TSR)? # Legacy saved option; no longer used.
   current_entities:
     - str?
   voltage_entities:
     - str?
   power_in_entity: str?
   power_out_entity: str?
-  charge_enable_entity: str?
+  charge_enable_entity: str? # Legacy saved option; no longer used.
   price_entity: str?
   currency: str?
   stale_timeout: int(5,600)
@@ -95,11 +86,11 @@ schema:
   settle_window: float(0,120)? # Legacy saved option; no longer used.
   settle_tolerance: float(0.1,10)? # Legacy saved option; no longer used.
   restart_hold: int(0,600)? # Legacy saved option; no longer used.
-  meter_lag: float(0,60)
+  meter_lag: float(0,60)? # Legacy saved option; no longer used.
   ping_interval: int(5,600)
-  control_interval: float(1,60)
+  control_interval: float(1,60)? # Legacy saved option; no longer used.
   meter_interval: float(1,60)
-  meter_only_beta: bool?
+  meter_only_beta: bool? # Legacy saved option; no longer used.
   dry_run: bool
   restrict_api: bool
   raw_mqtt: bool?

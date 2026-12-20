@@ -3,8 +3,7 @@ Describes every add-on option so the web UI can render and validate them
 without duplicating knowledge of the schema in JavaScript.
 
 `restart` marks options that only take effect after the add-on restarts.
-Everything else is applied to the running balancer the moment it is saved,
-which is why the fuse and the limits can be tuned while a car is charging.
+Everything else is applied to the running add-on the moment it is saved.
 """
 from __future__ import annotations
 
@@ -35,13 +34,6 @@ SPECS: tuple[Spec, ...] = (
          help="Each charger hosts its own MQTT broker, so each needs its own "
               "address. Leave a row's address blank to ignore it. Serial is "
               "discovered automatically when left empty."),
-    Spec("allocation_strategy", "Sharing", "select", "Chargers",
-         choices=("optimal", "even"),
-         help="How spare current is split between cars that are charging. "
-              "'optimal' notices a car that is not taking everything it was "
-              "offered - because of its own onboard limit, or because it is "
-              "tapering near full - and gives the surplus to a car that can "
-              "use it. 'even' always splits equally."),
     Spec("adapter_serial", "Adapter serial", "str", "Chargers", restart=True,
          advanced=True,
          help="The serial we announce as. Any stable string works."),
@@ -50,46 +42,24 @@ SPECS: tuple[Spec, ...] = (
     Spec("charger_password", "MQTT password", "password", "Chargers", restart=True,
          advanced=True, help="Not required."),
 
-    # --- limits ---
-    Spec("main_fuse", "Main fuse", "int", "Limits", min=6, max=125, unit="A",
-         help="Your property's MAIN breaker, per phase - not the charger's. "
-              "If unsure, pick the lower value: too low charges slowly, "
-              "too high trips the breaker."),
-    Spec("max_charge_current", "Max per charger", "int", "Limits",
-         min=6, max=32, unit="A",
-         help="The most any single charger may be given. Each charger's own "
-              "rating still applies on top, and the main fuse always wins."),
-    Spec("safety_margin", "Safety margin", "float", "Limits",
-         min=0, max=10, step=0.5, unit="A",
-         help="Amps held back from the fuse."),
-    Spec("phase_rotation", "Phase rotation", "select", "Limits",
-         choices=("RST", "RTS", "SRT", "STR", "TRS", "TSR"), advanced=True,
-         help="Overridden by the charger's own StationPhaseRotation."),
-
     # --- meter ---
     Spec("current_entities", "Current sensors", "entity3", "Meter", restart=True,
          unit="A",
          help="Three entities reporting amps per phase at the grid connection "
-              "point, INCLUDING the charger. The car's draw is subtracted "
-              "automatically."),
+              "point, INCLUDING the charger. Forwarded to the charger as they "
+              "are: it balances its own load against them."),
+    Spec("main_fuse", "Main fuse", "int", "Meter", min=6, max=125, unit="A",
+         help="Your main breaker per phase. Shown on the charts only - the "
+              "limit that protects it is set in the CTEK app."),
     Spec("voltage_entities", "Voltage sensors", "entity3", "Meter", restart=True,
          unit="V", advanced=True,
-         help="Optional. Defaults to 230 V per phase. Affects only the meter "
-              "data mirrored to the charger, not balancing."),
+         help="Optional. Defaults to 230 V per phase."),
     Spec("power_in_entity", "Import power", "entity", "Meter", restart=True,
          unit="kW", advanced=True, help="Optional. Derived from current if unset."),
     Spec("power_out_entity", "Export power", "entity", "Meter", restart=True,
          unit="kW", advanced=True, help="Optional. Solar export."),
 
     # --- automation ---
-    Spec("charge_enable_entity", "Charge enable", "entity", "Automation",
-         restart=True, kind="switch",
-         help="Optional. An input_boolean, switch or binary_sensor Home "
-              "Assistant sets on or off to permit "
-              "charging - use it to charge only when electricity is cheap. "
-              "Leave blank and charging is always permitted. If it is set but "
-              "unavailable, charging is permitted, so a dropped sensor cannot "
-              "silently leave a car uncharged overnight."),
     Spec("price_entity", "Electricity price", "entity", "Automation",
          restart=True, kind="price",
          help="Optional. Current price per kWh. Used to cost each charging "
@@ -100,29 +70,18 @@ SPECS: tuple[Spec, ...] = (
          help="Shown next to costs. Cosmetic only."),
 
     # --- behaviour ---
-    Spec("meter_only_beta", "Meter only (beta)", "bool", "Behaviour", restart=True,
-         help="Forward measured current, voltage and power to exactly one charger. "
-              "Needs the three current sensors; voltage and power sensors are optional. No current "
-              "commands, sharing, or scheduling; limits stay in the CTEK app. "
-              "Turn off Dry run to transmit measurements."),
     Spec("dry_run", "Dry run", "bool", "Behaviour",
-         help="Log the setpoint without sending it. Turn this off to take "
-              "control - and block the Nanogrid Air first."),
+         help="Connect and show everything, but send nothing to the charger. "
+              "Turn this off to report the meter - and take any real "
+              "Nanogrid Air off the network first."),
     Spec("stale_timeout", "Stale timeout", "int", "Behaviour",
          min=5, max=600, unit="s",
-         help="Pause if a phase has neither reported nor been confirmed by "
-              "Home Assistant for this long. Separate from the meter lag."),
-    Spec("control_interval", "Setpoint heartbeat", "float", "Behaviour",
-         min=1, max=60, step=1, unit="s", advanced=True,
-         help="How often the setpoint is republished even when unchanged."),
+         help="Stop reporting if a phase has neither reported nor been "
+              "confirmed by Home Assistant for this long. The charger then "
+              "falls back to its own safe behaviour."),
     Spec("meter_interval", "Meter interval", "float", "Behaviour",
          min=1, max=60, step=1, unit="s", advanced=True,
-         help="How often meter data is mirrored to the charger."),
-    Spec("meter_lag", "Meter lag floor", "float", "Behaviour",
-         min=0, max=60, step=1, unit="s", advanced=True,
-         help="How old a meter reading is when it arrives. Values from 0 to 10 "
-              "use 10 seconds. Set higher for a slower feed. The reporting "
-              "interval is measured separately."),
+         help="How often meter data is reported to the charger."),
     Spec("ping_interval", "Link check interval", "int", "Behaviour",
          min=5, max=600, unit="s", advanced=True,
          help="How often to measure the connection to each charger. A TCP "
@@ -142,7 +101,7 @@ SPECS: tuple[Spec, ...] = (
 
 BY_KEY = {s.key: s for s in SPECS}
 
-# Applied to the running balancer without a restart.
+# Applied to the running add-on without a restart.
 LIVE_KEYS = {s.key for s in SPECS if not s.restart}
 
 

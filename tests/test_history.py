@@ -152,8 +152,8 @@ def test_old_rows_are_dropped_on_load(data_dir):
     assert len(reopened.long) == 1, "rows past the retention window should be dropped"
 
 
-def test_an_unwritable_data_dir_does_not_take_the_balancer_down(data_dir):
-    """Losing charts is acceptable. Crashing the load balancer is not."""
+def test_an_unwritable_data_dir_does_not_stop_reporting(data_dir):
+    """Losing charts is acceptable. Stopping meter reporting is not."""
     h = History(data_dir)
     h.path = os.path.join(data_dir, "nope", "\0invalid", "history.jsonl")
     fill(h, 120)

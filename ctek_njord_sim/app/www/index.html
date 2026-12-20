@@ -44,7 +44,9 @@ header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16p
 .tab{padding:8px 14px;cursor:pointer;border:0;background:none;color:var(--muted);
   font:inherit;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
 .tab.sel{color:var(--fg);border-bottom-color:var(--accent)}
-.hero{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.hero{display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap}
+.herostat .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;
+  margin-bottom:4px}
 .big{font-size:52px;font-weight:250;line-height:1;font-variant-numeric:tabular-nums}
 .big span{font-size:19px;color:var(--muted);margin-left:3px}
 .reason{color:var(--muted);font-size:13px;flex:1;min-width:200px}
@@ -62,7 +64,6 @@ header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16p
   position:relative}
 .seg{height:100%;transition:width .4s ease}
 .seg.base{background:var(--baseline)}
-.seg.allowed{background:repeating-linear-gradient(45deg,var(--car) 0 3px,transparent 3px 7px);opacity:.55}
 .seg.car{background:var(--car)}
 .limit{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--bad);opacity:.8}
 .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:11px;flex-wrap:wrap}
@@ -75,18 +76,9 @@ canvas{width:100%;height:190px;display:block}
   border:1px solid var(--line);background:var(--bg);color:var(--muted)}
 .range button.sel{background:var(--accent);border-color:var(--accent);color:#fff}
 .legend b{font-variant-numeric:tabular-nums;color:var(--fg);font-weight:600}
-.quick{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:14px;
-  align-items:end}
-.quick > label{font-size:11px;color:var(--muted);text-transform:uppercase;
-  letter-spacing:.04em;display:block}
-.quick .unit{margin-top:5px}
-.qcalc,.qmsg{grid-column:1/-1;font-size:12px;color:var(--muted)}
-.qcalc{border-top:1px solid var(--line);padding-top:11px}
+.qcalc{border-top:1px solid var(--line);padding-top:11px;margin-top:11px;font-size:12px;color:var(--muted)}
 .qcalc b{color:var(--fg);font-variant-numeric:tabular-nums}
-.qmsg.bad{color:var(--bad)}
-.qmsg.ok{color:var(--ok)}
 .dirty{font-size:12px;color:var(--warn);font-weight:600}
-.qhint{grid-column:1/-1;font-size:12px;color:var(--muted)}
 .costnow{width:100%;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);
   display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
 .costnow b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums;
@@ -197,30 +189,20 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
 <section id="tab-dash">
   <div class="card">
     <div class="hero">
-      <div>
-        <div class="k muted" style="font-size:11px;text-transform:uppercase">Total allowed</div>
-        <div class="big" id="setpoint">–<span>A</span></div>
+      <div class="herostat">
+        <div class="k">Car drawing</div>
+        <div class="big" id="h-car">–<span>A</span></div>
+      </div>
+      <div class="herostat">
+        <div class="k">Charger limit</div>
+        <div class="big" id="h-limit">–<span>A</span></div>
+      </div>
+      <div class="herostat">
+        <div class="k">House (busiest phase)</div>
+        <div class="big" id="h-house">–<span>A</span></div>
       </div>
       <div class="reason" id="reason">Starting up…</div>
       <div class="costnow" id="costnow"></div>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>Limits</h2>
-    <div class="quick">
-      <label>Main fuse
-        <div class="unit"><input type="number" id="q_main_fuse" min="6" max="125" step="1"><span>A</span></div>
-      </label>
-      <label>Max charge
-        <div class="unit"><input type="number" id="q_max_charge_current" min="6" max="32" step="1"><span>A</span></div>
-      </label>
-      <label>Safety margin
-        <div class="unit"><input type="number" id="q_safety_margin" min="0" max="10" step="0.5"><span>A</span></div>
-      </label>
-      <div class="qcalc" id="qcalc"></div>
-      <div class="qhint">Changes apply to the running balancer straight away.</div>
-      <div class="qmsg" id="qmsg"></div>
     </div>
   </div>
 
@@ -230,10 +212,10 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
     <div class="legend">
       <span><i class="sw" style="background:var(--baseline)"></i>House</span>
       <span><i class="sw" style="background:var(--car)"></i>Car</span>
-      <span><i class="sw seg allowed"></i>Allowed, unused</span>
-      <span><i class="sw" style="background:var(--free)"></i>Spare</span>
-      <span><i class="sw" style="background:var(--bad)"></i>Fuse limit</span>
+      <span><i class="sw" style="background:var(--free)"></i>Spare to the fuse</span>
+      <span><i class="sw" style="background:var(--bad)"></i>Main fuse</span>
     </div>
+    <div class="qcalc" id="metermeta"></div>
   </div>
 
   <div class="card">
@@ -252,7 +234,7 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
   </div>
 
   <div class="card">
-    <h2>Charging &mdash; allowed vs used</h2>
+    <h2>Charging &mdash; charger limit vs car draw</h2>
     <canvas id="chart-charge"></canvas>
     <div class="legend" id="leg-charge"></div>
   </div>
@@ -376,22 +358,12 @@ function renderBanners(s) {
   let out = '';
   if (s.error)
     out += banner('bad', `<b>Configuration problem.</b>&nbsp;${esc(s.error)} Fix it under Settings.`);
-  if (s.meter_only_beta)
-    out += banner('warn', '<b>Meter only (beta).</b>&nbsp;This add-on sends measurements only. Charging limits and schedules are handled outside the add-on.');
-  if (!s.meter_only_beta && s.charging_permitted === false)
+  if (s.meter && s.meter.problem && !s.dry_run)
     out += banner('bad',
-      '<b>Charging not allowed due to high price.</b>&nbsp;' +
-      esc(s.gate_entity || 'The charge-enable entity') + ' is off, so every ' +
-      'charger is held at 0 A. Load balancing resumes as soon as it turns on.');
-  (s.chargers || []).filter(c => c.overdraw_age != null && c.overdraw_age < 300).forEach(c => {
-    out += banner('bad',
-      `<b>${esc(c.name)} is not holding its setpoint.</b>&nbsp;` +
-      `Its car drew well above the current it was allowed within the last ` +
-      `${Math.max(1, Math.round(c.overdraw_age / 60))} min. The charger is overriding ` +
-      'this add-on, so load balancing cannot be relied on. See the add-on log.');
-  });
+      `<b>Not reporting the meter.</b>&nbsp;${esc(s.meter.problem)}. ` +
+      'The charger falls back to its own safe behaviour until readings return.');
   if (s.dry_run)
-    out += banner('warn', '<b>Dry run.</b>&nbsp;Decisions are logged but nothing is sent to the charger. Turn this off under Settings once you are happy — and block the Nanogrid Air first, or the two will fight.');
+    out += banner('warn', '<b>Dry run.</b>&nbsp;Connected and watching, but nothing is sent to the charger. Turn this off under Settings to report the meter — and take any real Nanogrid Air off the network first.');
   // Distinguish "never answered" - most likely an address for a charger that
   // is not there - from "was working and has dropped off", which is the one
   // worth reacting to.
@@ -400,47 +372,48 @@ function renderBanners(s) {
   if (lost.length)
     out += banner('warn',
       `<b>${lost.map(c => esc(c.name)).join(', ')} went offline.</b>&nbsp;` +
-      'Treated as unplugged; its current has gone to the other chargers. ' +
       'Reconnecting automatically.');
   if (never.length)
     out += banner('warn',
       `<b>Never reached ${never.map(c => esc(c.name)).join(', ')}.</b>&nbsp;` +
-      'Ignored for now. Remove the address under Settings if that charger ' +
-      'does not exist.');
+      'Remove the address under Settings if that charger does not exist.');
   if (!s.connected.hass)
     out += banner('bad', '<b>Not connected to Home Assistant.</b>&nbsp;No live meter readings.');
   $('#banners').innerHTML = out;
 }
 
 function renderPhases(s) {
-  const fuse = s.limits.main_fuse, margin = s.limits.safety_margin;
-  const house = s.house.current;
-  // Use the same sample for both segments, not live draw on a delayed baseline.
-  const base = s.decision.baseline && s.decision.baseline.length ? s.decision.baseline : null;
-  // The charger is symmetric: its allowance occupies every phase equally.
-  const allowed = (s.decision.car_allowed || [0, 0, 0])[0] || 0;
-  const scale = Math.max(fuse, ...(house || [0]), ...(base || [0]).map(b => b + allowed)) * 1.06;
+  const fuse = s.main_fuse;
+  const m = s.meter || {};
+  const meter = m.current, cars = m.cars || [0, 0, 0];
+  const house = m.house;
+  const scale = Math.max(fuse, ...(meter || [0])) * 1.06;
   let out = '';
   for (let i = 0; i < 3; i++) {
-    const total = house ? house[i] : 0;
-    const b = base ? base[i] : total;
-    const c = Math.max(0, total - b);
-    const unused = Math.max(0, allowed - c);
-    const over = total > fuse - margin;
+    const total = meter ? meter[i] : null;
+    // The meter lags the charger by a few seconds, so while a car ramps the
+    // split is approximate; the total is the measured value.
+    const car = Math.min(cars[i] || 0, total ?? 0);
+    const h = house ? house[i] : (total ?? 0);
+    const over = total != null && total > fuse;
     out += `<div class="phase">
       <div class="lbl"><span>L${i + 1}</span>
-        <span class="muted">house <b>${b.toFixed(1)}</b> + car <b>${c.toFixed(1)}</b>
-        of <b>${allowed}</b> allowed
-        = <b style="color:${over ? 'var(--bad)' : 'inherit'}">${total.toFixed(1)} A</b>
+        <span class="muted">house <b>${h.toFixed(1)}</b> + car <b>${(cars[i] || 0).toFixed(1)}</b>
+        = <b style="color:${over ? 'var(--bad)' : 'inherit'}">${total == null ? '–' : total.toFixed(1) + ' A'}</b>
         of ${fuse} A</span></div>
       <div class="bar">
-        <div class="seg base" style="width:${Math.min(100, b / scale * 100)}%"></div>
-        <div class="seg car" style="width:${Math.min(100, c / scale * 100)}%"></div>
-        <div class="seg allowed" style="width:${Math.min(100, unused / scale * 100)}%"></div>
+        <div class="seg base" style="width:${Math.min(100, h / scale * 100)}%"></div>
+        <div class="seg car" style="width:${Math.min(100, car / scale * 100)}%"></div>
         <div class="limit" style="left:${Math.min(100, fuse / scale * 100)}%"></div>
       </div></div>`;
   }
   $('#phases').innerHTML = out;
+  const sent = m.sent
+    ? `Reported to the charger ${m.sent_age != null ? Math.round(m.sent_age) + ' s ago' : ''}: ` +
+      `<b>${m.sent.map(v => v.toFixed(1)).join(' / ')} A</b> (house and car together, as measured).`
+    : (s.dry_run ? 'Dry run: nothing is reported to the charger.' : 'Nothing reported to the charger yet.');
+  $('#metermeta').innerHTML = sent +
+    (m.period != null ? ` Meter reports every ${m.period} s${m.measured ? '' : ' (assumed)'}.` : '');
 }
 
 function renderCost(s) {
@@ -461,47 +434,28 @@ function renderChargers(s) {
     return;
   }
   $('#chargers').innerHTML = '<div class="cards">' + list.map(c => {
-    // Say what is actually true. "Waiting for capacity" was shown whenever a
-    // charger had no allocation, including when there was plenty spare and
-    // simply no car plugged in - which reads as a fault when nothing is wrong.
     let tag, cls, card = '', note = '';
-    const drawing = c.drawn > 0.5;
     if (!c.bound) {
       tag = c.ever_seen ? 'offline' : 'never reached';
       cls = 'off'; card = ' down';
       note = c.ever_seen ? 'Reconnecting automatically'
                          : 'No answer from this address';
-    } else if (LAST && LAST.charging_permitted === false) {
-      tag = 'Charging not allowed due to high price'; cls = 'off';
-      note = esc(LAST.gate_entity || 'Charge enable') + ' is off';
-    } else if (drawing) {
+    } else if (c.charging) {
       tag = 'charging'; cls = 'on';
-    } else if (s.meter_only_beta) {
-      tag = 'not charging'; cls = ''; card = ' idle';
-      note = 'Charging is managed by Njord';
-    } else if (c.allocated > 0) {
-      tag = 'ready'; cls = 'on';
-      note = 'Not charging \u00b7 ' + c.allocated + ' A allowed';
-    } else if (c.available > 0) {
-      // We cannot see a plug, only current. "Not connected" claimed more than
-      // that, and read as a bug to anyone with a car sitting in the socket.
-      tag = 'ready'; cls = ''; card = ' idle';
-      note = 'Not charging \u00b7 ' + c.available + ' A estimated headroom' +
-        (s.decision.allocation ? ' \u00b7 ' + esc(s.decision.allocation) : '');
+    } else if (c.state === 0) {
+      tag = 'no car'; cls = ''; card = ' idle';
     } else {
-      tag = 'waiting for capacity'; cls = 'wait'; card = ' idle';
-      note = 'No spare current right now';
+      tag = c.state_label || 'not charging'; cls = 'wait'; card = ' idle';
+      if (c.setpoint === 0) note = 'The charger has paused charging: not enough spare current right now.';
     }
 
-    // How much of its allowance the car is taking. A car well under its
-    // allowance is the signal 'optimal' acts on, so it earns a place here.
-    const limit = s.meter_only_beta ? c.max_allowed_current : c.allocated;
+    const limit = c.setpoint;
     const pct = limit > 0 ? Math.min(100, c.drawn / limit * 100) : 0;
-    const capped = c.cap != null && c.fuse_rating && c.cap < c.fuse_rating - 0.5;
     const priced = LAST && LAST.price != null;
 
     const row = (k, v) => '<div><span>' + k + '</span><b>' + v + '</b></div>';
     const rows = [];
+    if (c.bound) rows.push(row('Per phase', c.current.map(v => v.toFixed(1)).join(' / ') + ' A'));
     if (c.session) {
       const ses = c.session;
       rows.push(row(ses.active ? 'This session' : 'Last session',
@@ -512,19 +466,10 @@ function renderChargers(s) {
     if (c.cost_per_hour != null) rows.push(row('Per hour', money(c.cost_per_hour) + '/h'));
     if (c.power != null) rows.push(row('Power', (c.power / 1000).toFixed(2) + ' kW'));
     if (c.energy != null) rows.push(row('Lifetime', (c.energy / 1000).toFixed(0) + ' kWh'));
-    if (capped) rows.push(row('Car limit', '~' + c.cap.toFixed(0) + ' A'));
-    // The charger's own limits, from its retained configuration. These
-    // OVERRIDE the Max charge setting, so a charger reporting a low fuse
-    // rating quietly caps everything - and used to do so invisibly.
+    if (c.bound && c.state != null)
+      rows.push(row('Charger state', esc(c.state_label ? `${c.state_label} (${c.state})` : c.state)));
+    if (c.max_allowed_current != null) rows.push(row('Max allowed', c.max_allowed_current + ' A'));
     if (c.fuse_rating != null) rows.push(row('Charger rating', c.fuse_rating + ' A'));
-    if (c.bound && c.state != null) {
-      const meaning = chargerStateLabel(c.state);
-      rows.push(row('Charger state', esc(meaning ? `${meaning} (${c.state})` : c.state)));
-    }
-    if (c.bound && c.foreign_setpoint_age != null && c.foreign_setpoint_age <= 60 &&
-        c.foreign_setpoint < c.allocated) {
-      rows.push(row('Other MQTT command', `${esc(c.foreign_setpoint)} A (${esc(c.foreign_setpoint_age)} s ago)`));
-    }
     if (c.min_allowed_current != null)
       rows.push(row('Charger minimum', c.min_allowed_current + ' A'));
 
@@ -537,13 +482,12 @@ function renderChargers(s) {
     return '<div class="chg' + card + '">' +
       '<div class="chg-head">' +
         '<span class="chg-name">' + esc(c.name) + '</span>' +
-        '<span class="chg-tag ' + cls + '">' + tag + '</span>' +
+        '<span class="chg-tag ' + cls + '">' + esc(tag) + '</span>' +
       '</div>' +
       '<div class="chg-big">' +
-        '<em>' + esc(limit ?? '-') + '</em><span>' +
-          (s.meter_only_beta ? 'A reported by Njord' : 'A allowed') + '</span>' +
-        '<em style="font-size:20px;margin-left:8px">' +
-          (c.bound ? c.drawn.toFixed(1) : '\u2013') + '</em><span>A drawn</span>' +
+        '<em>' + (c.bound ? c.drawn.toFixed(1) : '\u2013') + '</em><span>A drawn</span>' +
+        '<em style="font-size:20px;margin-left:8px">' + esc(limit ?? '\u2013') + '</em>' +
+          '<span>A charger limit</span>' +
       '</div>' +
       (note ? '<div class="chg-note">' + note + '</div>' : '') +
       '<div class="chg-bar"><i style="width:' + pct + '%"></i></div>' +
@@ -554,81 +498,36 @@ function renderChargers(s) {
   }).join('') + '</div>';
 }
 
-/* ---------- quick limits ---------- */
-const QUICK = ['main_fuse', 'max_charge_current', 'safety_margin'];
-
-function renderQuick(s) {
-  QUICK.forEach(k => {
-    const el = $('#q_' + k);
-    // Never overwrite a box the user is typing in.
-    if (el && document.activeElement !== el) el.value = s.limits[k];
-  });
-  const base = s.decision.baseline;
-  const worst = base && base.length ? Math.max(...base) : null;
-  const fuse = s.limits.main_fuse, margin = s.limits.safety_margin;
-  $('#qcalc').innerHTML = worst === null
-    ? `Ceiling <b>${s.limits.ceiling} A</b> — the lower of your max charge and the charger's own rating.`
-    : `<b>${fuse} A</b> fuse &minus; <b>${margin} A</b> margin &minus; <b>${worst.toFixed(1)} A</b>
-       busiest phase = <b>${(fuse - margin - worst).toFixed(1)} A</b> available,
-       capped at <b>${s.limits.ceiling} A</b>.`;
-}
-
-async function saveSettings(values) {
-  const response = await fetch('./api/settings', {
-    method: 'POST', headers: POST_HEADERS,
-    body: JSON.stringify({ values }),
-  });
-  const type = response.headers.get('Content-Type') || '';
-  if (!type.includes('application/json')) throw new Error(`Settings API returned HTTP ${response.status}`);
-  const result = await response.json();
-  if (!response.ok && result.ok !== false) throw new Error(`Settings API returned HTTP ${response.status}`);
-  return result;
-}
-
-async function saveQuick(key, el) {
-  const msg = $('#qmsg');
-  msg.className = 'qmsg'; msg.textContent = 'Applying…';
-  try {
-    const r = await saveSettings({ [key]: el.value });
-    if (!r.ok) {
-      msg.className = 'qmsg bad'; msg.textContent = r.error;
-      if (LAST) el.value = LAST.limits[key];      // put the good value back
-    } else {
-      msg.className = 'qmsg ok';
-      msg.textContent = r.persisted
-        ? 'Saved. Applied to the running balancer immediately.'
-        : 'Applied to the running balancer. ' + (r.warning || '');
-      if (SPECS.length) VALUES = (await api('settings')).values;
-      setTimeout(() => { if (msg.classList.contains('ok')) msg.textContent = ''; }, 4000);
-    }
-  } catch (e) {
-    msg.className = 'qmsg bad'; msg.textContent = 'Failed: ' + e;
-  }
-}
-
-QUICK.forEach(k => {
-  const el = $('#q_' + k);
-  if (el) el.addEventListener('change', () => saveQuick(k, el));
-});
-
 function renderState(s) {
   LAST = s;
   const cb = s.connected.chargers_bound, ct = s.connected.chargers_total;
   $('#d-charger').classList.toggle('on', cb > 0 && cb === ct);
   $('#d-charger-t').textContent = ct === 1 ? 'Charger' : `Chargers ${cb}/${ct}`;
   $('#d-hass').classList.toggle('on', s.connected.hass);
-  const sp = s.decision.setpoint === null ? null :
-    s.chargers.reduce((sum, c) => sum + (c.bound ? c.allocated : 0), 0);
-  $('#setpoint').innerHTML = (sp === null ? '–' : sp) + '<span>A</span>';
-  $('#setpoint').style.color = sp === 0 ? 'var(--warn)' : 'inherit';
-  $('#reason').textContent =
-    (s.dry_run ? 'Dry run: no commands sent — ' : '') +
-    (s.decision.allocation || s.decision.reason) +
-    (sp > 0 && !s.chargers.some(c => c.bound && c.drawn > 0.5)
-      ? ' — no charging current reported' : '');
+
+  const bound = (s.chargers || []).filter(c => c.bound);
+  const drawn = bound.length ? Math.max(...bound.map(c => c.drawn)) : null;
+  const house = s.meter && s.meter.house ? Math.max(...s.meter.house) : null;
+  const big = (id, v, color) => {
+    $(id).innerHTML = (v == null ? '–' : (+v).toFixed(id === '#h-limit' ? 0 : 1)) + '<span>A</span>';
+    $(id).style.color = color || 'inherit';
+  };
+  big('#h-car', drawn, drawn > 0.5 ? 'var(--car)' : '');
+  big('#h-limit', s.charger_limit, s.charger_limit === 0 ? 'var(--warn)' : '');
+  big('#h-house', house);
+
+  let reason;
+  if (!bound.length) reason = 'Waiting for the charger to connect.';
+  else if (bound.some(c => c.charging))
+    reason = 'Charging. The charger balances its own load against the meter we report.';
+  else if (s.charger_limit === 0)
+    reason = 'The charger has paused charging: the house leaves too little spare current.';
+  else if (bound.every(c => c.state === 0)) reason = 'No car plugged in.';
+  else reason = 'Car plugged in, not charging.';
+  $('#reason').textContent = (s.dry_run ? 'Dry run — ' : '') + reason;
+
   renderBanners(s);
   renderCost(s);
-  renderQuick(s);
   renderPhases(s);
   renderChargers(s);
   // Which build is actually live. Without it there is no way to tell whether
@@ -636,7 +535,6 @@ function renderState(s) {
   // usually that.
   $('#version').textContent = s.version ? 'v' + esc(s.version) : '';
 }
-
 /* ---------- charts ---------- */
 let RANGE_MIN = 30, HIST = null;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -790,23 +688,33 @@ function renderCharts(h) {
           color: 'transparent' }] : []),
   ]);
 
-  // --- allowed vs actually drawn ---
+  // --- the charger's own limit vs what the car drew ---
   const used = h.car.map(v => v ? Math.max(...v) : null);
   const coarse = h.resolution === '1m';
-  const maxOffer = coarse && (h.max_setpoint || []).some(v => v != null) ? h.max_setpoint : null;
+  const maxLimit = coarse && (h.max_setpoint || []).some(v => v != null) ? h.max_setpoint : null;
   plot($('#chart-charge'), [
-    { label: 'Allowed', color: css('--ok'), values: h.setpoint, width: 2, step: true },
-    ...(maxOffer ? [{ values: maxOffer, color: css('--ok') + '77', step: true }] : []),
-    { label: 'Used', color: css('--car'), values: used, width: 1.6 },
-  ], { n, spanMin, floor: 16, bands: h.blocked });
+    { label: 'Charger limit', color: css('--ok'), values: h.setpoint, width: 2, step: true },
+    ...(maxLimit ? [{ values: maxLimit, color: css('--ok') + '77', step: true }] : []),
+    { label: 'Car draw', color: css('--car'), values: used, width: 1.6 },
+  ], { n, spanMin, floor: 16 });
   legend($('#leg-charge'), [
-    { label: coarse ? 'Min allowed / min.' : 'Allowed', color: css('--ok'),
+    { label: coarse ? 'Lowest limit / min.' : 'Charger limit', color: css('--ok'),
       value: lastOf(h.setpoint) == null ? '–' : lastOf(h.setpoint) + ' A' },
-    ...(maxOffer ? [{ label: 'Max allowed / min.', color: css('--ok') + '77' }] : []),
-    { label: coarse ? 'Peak draw / min.' : 'Used (peak phase)', color: css('--car'), value: amps(lastOf(used)) },
-    ...((h.blocked || []).some(Boolean)
-      ? [{ label: 'Not allowed due to high price', color: css('--bad') + '44' }] : []),
+    ...(maxLimit ? [{ label: 'Highest limit / min.', color: css('--ok') + '77' }] : []),
+    { label: coarse ? 'Peak draw / min.' : 'Car draw (peak phase)', color: css('--car'), value: amps(lastOf(used)) },
   ]);
+}
+
+async function saveSettings(values) {
+  const response = await fetch('./api/settings', {
+    method: 'POST', headers: POST_HEADERS,
+    body: JSON.stringify({ values }),
+  });
+  const type = response.headers.get('Content-Type') || '';
+  if (!type.includes('application/json')) throw new Error(`Settings API returned HTTP ${response.status}`);
+  const result = await response.json();
+  if (!response.ok && result.ok !== false) throw new Error(`Settings API returned HTTP ${response.status}`);
+  return result;
 }
 
 /* ---------- settings ---------- */
@@ -978,7 +886,7 @@ $('#save').onclick = async () => {
 };
 
 $('#restart').onclick = async () => {
-  if (!confirm('Restart the add-on? Charging control pauses for a few seconds.')) return;
+  if (!confirm('Restart the add-on? Meter reporting pauses for a few seconds.')) return;
   $('#save-msg').textContent = 'Restarting…';
   await fetch('./api/restart', { method: 'POST', headers: POST_HEADERS }).catch(() => {});
 };

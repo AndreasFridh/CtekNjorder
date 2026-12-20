@@ -4,7 +4,7 @@ Real-time entity state from Home Assistant over the WebSocket API.
 Inside the Supervisor we reach Core through the proxy at ws://supervisor/core
 using SUPERVISOR_TOKEN, so the user never has to mint a long-lived token.
 
-We subscribe to state_changed rather than polling: the balancer needs to react
+We subscribe to state_changed rather than polling: the charger needs to react
 to a rising house load within a second or two, and polling adds latency exactly
 when it matters most.
 """

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.0
+
+The meter-only mode from 0.36 is now the only mode. Field tests showed the
+charger balances its own load against the meter data it receives; every
+attempt to steer it fought that balancing and stopped the car.
+
+- The add-on is the charger's meter, like the Nanogrid Air: it reports the
+  per-phase current from Home Assistant as measured, to every configured
+  charger, and **never sends a charging current**. Set your main fuse in the
+  CTEK app - that is what the charger balances against.
+- If the meter goes missing, invalid or stale, nothing is reported and a red
+  banner says so; the charger falls back to its own safe behaviour.
+- New dashboard: **Car drawing**, the **Charger limit** the charger's own
+  balancing chose, and the **House** load on the busiest phase; per-phase
+  house and car against the main fuse; a chart of the charger's limit
+  against the car's draw; and per-phase draw, state and limits on each
+  charger card. The activity log records charger state, every change in the
+  charger's limit, and meter outages.
+- Removed options: `max_charge_current`, `safety_margin`,
+  `allocation_strategy`, `charge_enable_entity`, `meter_lag`,
+  `control_interval`, `phase_rotation` and `meter_only_beta`. Saved values
+  are accepted and ignored. `main_fuse` now only draws the line on the charts.
+- Removed the `Charging Active Due to Low Price` entity: the add-on can no
+  longer hold charging for price. Power and energy entities are unchanged.
+
 ## 0.36.1
 
 - Meter only (beta) now works with just the three current sensors. It

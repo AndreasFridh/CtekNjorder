@@ -7,7 +7,7 @@ way a real meter works - house baseline PLUS the car's actual draw, which it
 reads back off MQTT - so the control loop genuinely closes and we can catch
 mistakes like forgetting to subtract the car.
 
-Walks a scripted load profile that drives the balancer through throttle, pause
+Walks a scripted load profile that drives the charger's balancing through throttle, pause
 and recovery, none of which we can safely produce in a real house.
 
   python tools/mock_hass.py --port 18123 --mqtt-port 18830

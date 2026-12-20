@@ -30,29 +30,22 @@ class Options:
     # Each charger hosts its own MQTT broker, so each needs its own address.
     # [{name, host, port, serial, enabled}]
     chargers: list[dict] = field(default_factory=list)
-    allocation_strategy: str = "optimal"
 
+    # Display only: the line on the charts. The charger enforces its own.
     main_fuse: int = 25
-    max_charge_current: int = 16
-    safety_margin: float = 1.0
-    phase_rotation: str = "RST"
 
     current_entities: list[str] = field(default_factory=list)
     voltage_entities: list[str] = field(default_factory=list)
     power_in_entity: str = ""
     power_out_entity: str = ""
 
-    charge_enable_entity: str = ""
     price_entity: str = ""
     currency: str = "SEK"
 
     stale_timeout: int = 30
-    meter_lag: float = 0.0
     ping_interval: int = 30
-    control_interval: float = 15.0
     meter_interval: float = 10.0
 
-    meter_only_beta: bool = False
     dry_run: bool = True
     restrict_api: bool = True
     raw_mqtt: bool = False
@@ -130,10 +123,5 @@ class Options:
             problems.append(
                 f"current_entities must list exactly 3 entity_ids (one per phase), "
                 f"got {len(self.current_entities)}"
-            )
-        if self.max_charge_current > self.main_fuse:
-            problems.append(
-                f"max_charge_current ({self.max_charge_current}A) exceeds "
-                f"main_fuse ({self.main_fuse}A)"
             )
         return problems
