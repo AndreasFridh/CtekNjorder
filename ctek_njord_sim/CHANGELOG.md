@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.34.2
+
+- Fixed a steady charge being paused about a minute in. While the car charged
+  at a constant 9.2 A, the meter values stopped changing; Home Assistant
+  confirmed them but did not advance their timestamps, and the car's draw was
+  then no longer subtracted. Its own 9.2 A counted as house load and the
+  charger was sent 0 A. A confirmed, unchanged reading now credits the lowest
+  draw the car held throughout since the reading was taken. Charger history is
+  kept for 10 minutes to cover such quiet periods.
+
 ## 0.34.1
 
 - An increase now waits until every phase has reported after the offer last

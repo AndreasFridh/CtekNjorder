@@ -186,9 +186,16 @@ def test_confirmed_quiet_phase_is_usable_without_crediting_old_ev_draw(tmp_path,
     assert svc._reading_problem(current, 231).startswith("L1")
     assert svc.hass.updated_at["a"] == 100
     client = svc.clients[0]
-    client.state.history.append((90, [6, 0, 0]))
-    assert svc._meter_draw(client, {"phase_rotation": "RST", "age": 0},
-                           svc._meter_samples(), 200) == [0, 0, 0]
+    state = {"phase_rotation": "RST", "age": 0}
+    # No charger history reaching back to the sample: nothing is credited.
+    client.state.history.append((95, [6, 0, 0]))
+    assert svc._meter_draw(client, state, svc._meter_samples(), 200) == [0, 0, 0]
+    # Field, 0.34.1: a car charging steadily kept L1-L3 unchanged for 60 s, so
+    # its 9.2 A was counted as house load and the charge was paused at 0 A.
+    # Credit what it held throughout since the sample - the lowest draw.
+    client.state.history.clear()
+    client.state.history.extend([(80, [9.2, 0, 0]), (120, [9.1, 0, 0]), (190, [9.3, 0, 0])])
+    assert svc._meter_draw(client, state, svc._meter_samples(), 200) == [9.1, 0, 0]
 
 
 def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monkeypatch):

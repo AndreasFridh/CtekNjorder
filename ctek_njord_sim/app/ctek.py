@@ -40,8 +40,9 @@ SERIAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$")
 class ChargerState:
     """Latest known state of the charger. Thread-safe."""
 
-    # ~2 minutes of 1 Hz samples: enough to look back to any meter reading.
-    HISTORY = 120
+    # ~10 minutes of 1 Hz samples: enough to look back to any meter reading,
+    # including a value that stays unchanged while the car charges steadily.
+    HISTORY = 600
 
     def __init__(self):
         self._lock = threading.Lock()

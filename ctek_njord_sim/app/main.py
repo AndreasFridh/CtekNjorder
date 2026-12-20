@@ -235,8 +235,14 @@ class Service:
         for phase, stamp in enumerate(samples):
             eid = self.opts.current_entities[phase]
             if wall - self.hass.updated_at.get(eid, 0.0) > self.opts.stale_timeout:
-                # A quiet value is usable, but old charger draw is not credit.
-                draw.append(0.0)
+                # A quiet value (confirmed unchanged) still contains the car as
+                # it was at the sample. Credit only the draw the car held
+                # throughout since then: steady charging keeps the meter value
+                # unchanged, and crediting nothing paused every steady charge
+                # 30 s in. Without history back to the sample, credit nothing.
+                raw = client.state.minimum_draw(stamp, wall)
+                amps = self._to_meter_phases(raw, state["phase_rotation"])[phase]
+                draw.append(max(0.0, amps) if math.isfinite(amps) else 0.0)
                 continue
             if lookback < 0:
                 # Anything the car drew between the earliest possible sample
