@@ -100,6 +100,11 @@ SPECS: tuple[Spec, ...] = (
          help="Shown next to costs. Cosmetic only."),
 
     # --- behaviour ---
+    Spec("meter_only_beta", "Meter only (beta)", "bool", "Behaviour", restart=True,
+         help="Forward measured current, voltage and power to exactly one charger. "
+              "Configure all six phase sensors and both power sensors. No current "
+              "commands, sharing, or scheduling; limits stay in the CTEK app. "
+              "Turn off Dry run to transmit measurements."),
     Spec("dry_run", "Dry run", "bool", "Behaviour",
          help="Log the setpoint without sending it. Turn this off to take "
               "control - and block the Nanogrid Air first."),

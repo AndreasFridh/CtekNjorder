@@ -95,6 +95,7 @@ def setup_logging(level: str) -> None:
 class Service:
     def __init__(self, opts: Options):
         self.opts = opts
+        self.meter_only = opts.meter_only_beta
         self.started_at = time.time()
         self.version: str | None = None
         self.hass = HassClient(
@@ -118,6 +119,7 @@ class Service:
                 name=c["name"],
                 activity=self.activity,
                 raw_mqtt=opts.raw_mqtt,
+                meter_only=self.meter_only,
             )
             for c in opts.active_chargers()
         ]
@@ -314,6 +316,54 @@ class Service:
             )
 
     # ---------- control ----------
+
+    def _meter_only_step(self, now: float, wall: float) -> None:
+        opts = self.opts
+        if len(self.clients) != 1:
+            self.last_error = "Meter only (beta) requires exactly one enabled charger"
+            return
+        client = self.clients[0]
+        current = self.house_current()
+        self.last_house = current
+        self._track_sessions(wall, {client.id: client.state.snapshot()}
+                             if client.connected.is_set() else {})
+        self.alloc_reason = "Meter only (beta): Njord controls charging"
+        extras = [*opts.voltage_entities, opts.power_in_entity, opts.power_out_entity]
+        problem = self._reading_problem(current, wall)
+        if len(opts.voltage_entities) != 3 or not all(extras):
+            problem = "Meter only (beta) requires three voltage and two power sensors"
+        elif self.hass.feed_age(extras) > 0 or any(
+            wall - max(self.hass.updated_at.get(e, 0), self.hass.confirmed_at.get(e, 0))
+            > opts.stale_timeout for e in extras
+        ):
+            problem = "Voltage or power meter readings are missing or stale"
+        self.last_error = problem
+        if problem or not client.connected.is_set() or client.topics is None:
+            return
+        if self.last_step_at is not None and now - self._last_meter < opts.meter_interval:
+            return
+        def power_kw(eid: str) -> float | None:
+            value = self.hass.value(eid)
+            unit = self.hass.units.get(eid, "").lower()
+            if value is None or unit not in {"w", "kw"}:
+                return None
+            return value / 1000 if unit == "w" else value
+        voltage = [self.hass.value(e) for e in extras[:3]]
+        if current is None or any(v is None or not math.isfinite(v) for v in voltage):
+            self.last_error = "Missing or invalid phase readings"
+            return
+        p_in, p_out = map(power_kw, extras[-2:])
+        if p_in is None or p_out is None:
+            self.last_error = "Power sensors must report W or kW"
+            return
+        client.publish_meter_data(current, voltage, p_in, p_out)
+        self.last_step_at = wall
+        self._last_meter = now
+
+    async def meter_only_loop(self) -> None:
+        while True:
+            await asyncio.sleep(TICK)
+            self._meter_only_step(asyncio.get_running_loop().time(), time.time())
 
     async def control_loop(self) -> None:
         opts = self.opts
@@ -737,6 +787,7 @@ class Service:
             "uptime": time.time() - self.started_at,
             "version": self.version,
             "dry_run": self.opts.dry_run,
+            "meter_only_beta": self.meter_only,
             "strategy": self.opts.allocation_strategy,
             "charging_permitted": self.permitted,
             "gate_entity": self.opts.charge_enable_entity,
@@ -833,7 +884,7 @@ class Service:
         Explicitly: a gate that is unavailable still permits charging, but
         that charging is not happening because power is cheap.
         """
-        if not self.opts.charge_enable_entity:
+        if self.meter_only or not self.opts.charge_enable_entity:
             return False
         gate = self.hass.state(self.opts.charge_enable_entity)
         return self.cars_drawing and gate_explicitly_on(gate)
@@ -894,8 +945,11 @@ class Service:
         while True:
             await asyncio.sleep(MIN_METER_LAG)
             if self.hass.connected:
-                await asyncio.gather(*(self._refresh_meter_phase(eid)
-                                       for eid in self.opts.current_entities))
+                entities = list(self.opts.current_entities)
+                if self.meter_only:
+                    entities += self.opts.voltage_entities + [self.opts.power_in_entity,
+                                                              self.opts.power_out_entity]
+                await asyncio.gather(*(self._refresh_meter_phase(eid) for eid in entities if eid))
 
     async def _refresh_meter_phase(self, eid: str) -> None:
         try:
@@ -944,6 +998,8 @@ class Service:
         """Keep trying anything that is not answering."""
         while True:
             await asyncio.sleep(5)
+            if self.meter_only and len(self.clients) != 1:
+                continue
             down = [c for c in self.clients if not c.connected.is_set()]
             if down:
                 # reconnect() blocks on the TCP attempt, and an unreachable
@@ -962,12 +1018,13 @@ class Service:
                 _LOG.info("CtekNjorder %s", self.version)
             except Exception as exc:                     # noqa: BLE001
                 _LOG.debug("could not read the add-on version: %s", exc)
-        for client in self.clients:
-            client.start()
+        if not self.meter_only or len(self.clients) == 1:
+            for client in self.clients:
+                client.start()
         await self.web.start()
         tasks = [
             asyncio.create_task(self.hass.run()),
-            asyncio.create_task(self.control_loop()),
+            asyncio.create_task(self.meter_only_loop() if self.meter_only else self.control_loop()),
             asyncio.create_task(self.reconnect_loop()),
             asyncio.create_task(self.link_loop()),
         ]

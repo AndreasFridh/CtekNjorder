@@ -602,3 +602,47 @@ def test_entity_ids_come_from_the_charger_name():
     from app.main import Service
     assert Service._slug("Garage") == "garage"
     assert Service._slug("Gården Väst #2") == "garden_vast_2"
+
+def test_meter_only_forwards_measurements_without_control(tmp_path, monkeypatch):
+    from app.protocol import Topics
+
+    svc = service(tmp_path, monkeypatch)
+    svc.meter_only = True
+    client = svc.clients[0]
+    client.meter_only = True
+    client.dry_run = False
+    client.connected.set()
+    client.topics = Topics("TEST0001", "TEST0002")
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.opts.voltage_entities = ["x", "y", "z"]
+    svc.opts.power_in_entity, svc.opts.power_out_entity = "p", "q"
+    svc.hass.connected = True
+    svc.hass.values = dict(zip("abcxyzpq", [19.9, 8.2, 4.1, 229.4, 230.1, 231.2, 5100, 0.25]))
+    svc.hass.units = {"p": "W", "q": "kW"}
+    svc.hass.updated_at = dict.fromkeys("abcxyzpq", 100.0)
+    svc.hass.raw = {k: str(v) for k, v in svc.hass.values.items()}
+    forwarded = []
+    written = []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: forwarded.append(args))
+    monkeypatch.setattr(client._c, "publish", lambda *args, **kwargs: written.append(args))
+
+    svc._meter_only_step(10, 100)
+    svc._meter_only_step(11, 101)  # Normal reporting cadence still applies.
+    assert forwarded == [([19.9, 8.2, 4.1], [229.4, 230.1, 231.2], 5.1, 0.25)]
+
+    client.publish_setpoint(0)
+    client._sent_value = 10
+    client.override_lower_until = float("inf")
+    client._heard_command(0)
+    client._publish(client.topics.control_current, b"16")
+    assert not written
+
+    svc.hass.updated_at["p"] = 20
+    svc._meter_only_step(20, 110)
+    assert len(forwarded) == 1
+    assert "stale" in svc.last_error
+
+    svc.clients.append(client)
+    svc._meter_only_step(30, 111)
+    assert len(forwarded) == 1
+    assert "exactly one" in svc.last_error

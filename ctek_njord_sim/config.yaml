@@ -1,5 +1,5 @@
 name: CtekNjorder
-version: "0.35.0"
+version: "0.36.0"
 slug: ctek_njord_sim
 description: >-
   Replaces the CTEK Nanogrid Air. Impersonates the adapter on the charger's own
@@ -55,6 +55,7 @@ options:
   ping_interval: 30
   control_interval: 15
   meter_interval: 10
+  meter_only_beta: false
   dry_run: true
   restrict_api: true
   raw_mqtt: false
@@ -98,6 +99,7 @@ schema:
   ping_interval: int(5,600)
   control_interval: float(1,60)
   meter_interval: float(1,60)
+  meter_only_beta: bool?
   dry_run: bool
   restrict_api: bool
   raw_mqtt: bool?

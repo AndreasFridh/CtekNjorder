@@ -52,6 +52,7 @@ class Options:
     control_interval: float = 15.0
     meter_interval: float = 10.0
 
+    meter_only_beta: bool = False
     dry_run: bool = True
     restrict_api: bool = True
     raw_mqtt: bool = False

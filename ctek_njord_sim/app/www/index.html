@@ -376,7 +376,9 @@ function renderBanners(s) {
   let out = '';
   if (s.error)
     out += banner('bad', `<b>Configuration problem.</b>&nbsp;${esc(s.error)} Fix it under Settings.`);
-  if (s.charging_permitted === false)
+  if (s.meter_only_beta)
+    out += banner('warn', '<b>Meter only (beta).</b>&nbsp;This add-on sends measurements only. Charging limits and schedules are handled outside the add-on.');
+  if (!s.meter_only_beta && s.charging_permitted === false)
     out += banner('bad',
       '<b>Charging not allowed due to high price.</b>&nbsp;' +
       esc(s.gate_entity || 'The charge-enable entity') + ' is off, so every ' +
@@ -474,6 +476,9 @@ function renderChargers(s) {
       note = esc(LAST.gate_entity || 'Charge enable') + ' is off';
     } else if (drawing) {
       tag = 'charging'; cls = 'on';
+    } else if (s.meter_only_beta) {
+      tag = 'not charging'; cls = ''; card = ' idle';
+      note = 'Charging is managed by Njord';
     } else if (c.allocated > 0) {
       tag = 'ready'; cls = 'on';
       note = 'Not charging \u00b7 ' + c.allocated + ' A allowed';
@@ -490,7 +495,8 @@ function renderChargers(s) {
 
     // How much of its allowance the car is taking. A car well under its
     // allowance is the signal 'optimal' acts on, so it earns a place here.
-    const pct = c.allocated > 0 ? Math.min(100, c.drawn / c.allocated * 100) : 0;
+    const limit = s.meter_only_beta ? c.max_allowed_current : c.allocated;
+    const pct = limit > 0 ? Math.min(100, c.drawn / limit * 100) : 0;
     const capped = c.cap != null && c.fuse_rating && c.cap < c.fuse_rating - 0.5;
     const priced = LAST && LAST.price != null;
 
@@ -534,7 +540,8 @@ function renderChargers(s) {
         '<span class="chg-tag ' + cls + '">' + tag + '</span>' +
       '</div>' +
       '<div class="chg-big">' +
-        '<em>' + c.allocated + '</em><span>A allowed</span>' +
+        '<em>' + esc(limit ?? '-') + '</em><span>' +
+          (s.meter_only_beta ? 'A reported by Njord' : 'A allowed') + '</span>' +
         '<em style="font-size:20px;margin-left:8px">' +
           (c.bound ? c.drawn.toFixed(1) : '\u2013') + '</em><span>A drawn</span>' +
       '</div>' +

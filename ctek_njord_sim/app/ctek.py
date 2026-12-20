@@ -132,6 +132,7 @@ class CtekClient:
         name: str = "",
         activity: ChargingActivity | None = None,
         raw_mqtt: bool = False,
+        meter_only: bool = False,
     ):
         self.host = host
         self.port = port
@@ -146,6 +147,7 @@ class CtekClient:
         # readable; any stable string appears to work.
         self.adapter_serial = adapter_serial or "40000B00Y0000002"
         self.dry_run = dry_run
+        self.meter_only = meter_only
         self.state = ChargerState()
         self.connected = threading.Event()
         self.monitor = MqttMonitor() if raw_mqtt else None
@@ -372,6 +374,8 @@ class CtekClient:
     # ---------- outbound ----------
 
     def _publish(self, topic: str, payload: bytes, retain: bool = False) -> None:
+        if self.meter_only and self.topics and topic == self.topics.control_current:
+            return
         if self.dry_run:
             _LOG.info("[DRY-RUN] would publish %s %s%s",
                       topic, payload.decode(), " (retain)" if retain else "")
@@ -428,7 +432,7 @@ class CtekClient:
 
     def publish_setpoint(self, amps: int) -> None:
         """The one message that actually steers the charger."""
-        if self.topics is None:
+        if self.topics is None or self.meter_only:
             return
         if amps == 0 and self._meter_mirror is not None:
             self._meter_mirror.cancel()
@@ -480,6 +484,8 @@ class CtekClient:
             "[%s] foreign setpoint %sA on our control topic, %s",
             self.name, value, after)
 
+        if self.meter_only:
+            return
         ours = self._sent_value
         if ours is not None and protocol.should_reassert(
                 ours, value, now - self._reasserted_at,
