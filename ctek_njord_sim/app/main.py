@@ -124,8 +124,9 @@ class Service:
         self._last_meter_report: float | None = None
         # House load from the last report no car ramp could have touched.
         self._settled_other: list[float] | None = None
-        # The meter report (and charger set) the current allocation was made on.
-        self._decided_report: tuple | None = None
+        # Wall time each charger's offer last changed; an increase waits for a
+        # complete meter report after it.
+        self._offer_changed_wall: dict[str, float] = {}
         self._aggregate_ceiling = 0
         self._minimum = 6
         self.web = WebUI(self)
@@ -405,14 +406,23 @@ class Service:
             allocation = allocate(room, demands, strategy=opts.allocation_strategy,
                                   total_cap=None if permitted else 0.0)
             if permitted and problem is None:
-                # Small ramp, one step per meter report: start at the minimum,
-                # then at most RAMP_STEP more per report. Reductions are taken
-                # in full at once.
+                # Ramp one step per complete meter report: an increase waits
+                # until every phase has reported since the offer last changed,
+                # then starts at the minimum or adds at most RAMP_STEP.
+                # Reductions are taken in full at once.
+                reported = min(max(self.hass.updated_at.get(e, 0.0),
+                                   self.hass.confirmed_at.get(e, 0.0))
+                               for e in opts.current_entities)
                 for demand in demands:
                     cid = demand.id
                     previous = self.allocation.get(cid, 0)
                     target = allocation.per_charger.get(cid, 0)
                     if target <= previous:
+                        continue
+                    if reported <= self._offer_changed_wall.get(cid, 0.0):
+                        allocation.per_charger[cid] = previous
+                        allocation.reason = (f"holding {previous} A until the next "
+                                             f"meter report")
                         continue
                     step = (demand.min_current if previous < demand.min_current
                             else min(target, previous + RAMP_STEP))
@@ -420,21 +430,6 @@ class Service:
                         allocation.per_charger[cid] = step
                         allocation.reason = (f"ramping: {step} A now, up to {target} A "
                                              f"in {RAMP_STEP} A steps per meter report")
-            # Decide once per meter report. Between reports the house reading
-            # is unchanged, so recomputing only reacts to the car's own ramp -
-            # against a reading that does not yet contain it - and made the
-            # offer jump (11 -> 7 -> 11 A) inside one 10 s report period.
-            report = (tuple(max(self.hass.updated_at.get(e, 0.0),
-                                self.hass.confirmed_at.get(e, 0.0))
-                            for e in opts.current_entities),
-                      tuple(sorted(d.id for d in demands)))
-            if (permitted and problem is None and report == self._decided_report
-                    and set(self.allocation) == set(allocation.per_charger)):
-                allocation.per_charger = dict(self.allocation)
-                allocation.reason = self.alloc_reason
-            # A gate or meter problem is decided at once; the next good report
-            # starts fresh.
-            self._decided_report = report if permitted and problem is None else None
             self._aggregate_ceiling = sum(d.max_current for d in demands)
             self._minimum = min(d.min_current for d in demands)
             if not permitted:
@@ -448,6 +443,7 @@ class Service:
                 previous = self.allocation.get(cid, 0)
                 if offer != previous:
                     self._alloc_changed_at[cid] = now
+                    self._offer_changed_wall[cid] = wall
             self.allocation = allocation.per_charger
             self.alloc_reason = allocation.reason
             self.last_decision = Decision(sum(self.allocation.values()), allocation.reason,

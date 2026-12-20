@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.1
+
+- An increase now waits until every phase has reported after the offer last
+  changed, so the ramp cannot skip ahead on a partial update. Reductions are
+  still applied the moment a reading calls for them.
+
 ## 0.34.0
 
 - Simple ramp, one step per meter report: a charger starts at its 6 A
