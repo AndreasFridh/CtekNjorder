@@ -273,9 +273,19 @@ unreachable.
 
 ## How it decides
 
-Once per meter report (about every 10 s), for each phase. Between reports
-the house reading has not changed, so the offer is held; only the
-charge-enable switch or a meter problem changes it sooner.
+Once per meter report (about every 10 s), nothing in between:
+
+1. Read the meter current on L1-L3.
+2. Read what each charger is drawing and what it is allowed.
+3. House load per phase = meter − charger draw.
+4. Room = main fuse − margin − busiest phase's house load.
+5. Go up or down from the current offer:
+   - **Down:** straight to the room, at once; 0 A only below the 6 A minimum.
+   - **Up:** start at 6 A, then at most **+2 A per report**, so each step is
+     seen in the next reading before the following one.
+
+Only the charge-enable switch or a meter problem changes the offer between
+reports.
 
 ```
 other_load = max(0, meter_current - EV_current_at_meter_sample)
@@ -285,18 +295,14 @@ EV_budget  = max(0, main_fuse - safety_margin - other_load)
 The CTEK charger is symmetric: one setpoint applies to all three phases, so
 6 A allowed is 6 A on L1, L2 and L3. The offer is therefore limited by the
 busiest phase, even for a car that only charges on one. With a 16 A main
-fuse, zero margin and 9 A of other load on the busiest phase, the charger
-gets a 7 A offer on the next control tick.
+fuse, zero margin and 9 A of other load on the busiest phase, the room is
+7 A: the charger is offered 6 A, then 7 A at the next meter report.
 
 When the load rises, the offer steps down to what the house leaves - it is
 paused at 0 A only when that is below the charger's 6 A minimum. **Load per
 phase** shows the same allowance on every phase: the car's draw, plus the
-part of the allowance it is not using.
-There is no ramp or wait before the first safe offer. With one charger, after
-starting or resuming, increases wait one feedback window (meter lag plus one
-reporting interval) so the meter can reflect the first offer. Reductions and
-pauses never wait. With multiple chargers, the allocator shares
-each phase's budget without spending it twice.
+part of the allowance it is not using. With multiple chargers, the allocator
+shares each phase's budget without spending it twice.
 
 - The EV reading comes from charger history at or before the estimated meter
   sample time (`max(10, meter_lag)` seconds before the report). The delay is

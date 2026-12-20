@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.34.0
+
+- Simple ramp, one step per meter report: a charger starts at its 6 A
+  minimum and rises at most 2 A per report, so every step is checked against
+  the next reading before the following one. Reductions still go straight to
+  what the house leaves, at once. Replaces the fixed hold after a start.
+
 ## 0.33.0
 
 - The offer is decided once per meter report instead of every second.

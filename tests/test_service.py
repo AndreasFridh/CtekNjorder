@@ -250,7 +250,8 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
         asyncio.run(svc.control_loop())
     except Done:
         pass
-    expected = [10] * 2 + [7] * 23 + [0] + [7] * 35 + [0] * 9 + [7] * 2
+    # Start at the minimum and rise 2 A per meter report; cuts are immediate.
+    expected = [6, 8] + [7] * 23 + [0] + [6, 8, 10, 10] + [7] * 31 + [0] * 9 + [6, 7]
     assert [offer for offer, _ in observed] == expected
     assert 'L2 meter value has not been confirmed' in observed[61][1]
     assert [event[1:] for event in publications if event[0] == 1026] == [
@@ -260,7 +261,7 @@ def test_direct_control_with_delayed_feedback_and_no_restart_hold(tmp_path, monk
         events = [event[1:] for event in publications if event[0] == stamp]
         assert [kind for kind, _ in events] == ["meter", "offer"]
         assert events[0][1] < 100
-        assert events[1][1] == 7
+        assert events[1][1] == 6
 
 
 def test_delayed_low_reading_does_not_credit_a_recent_ev_ramp(tmp_path, monkeypatch):
@@ -403,7 +404,6 @@ def test_offer_changes_only_when_a_new_meter_report_arrives(tmp_path, monkeypatc
     client.state.updated_at = time.time()
     cid = client.id
     svc.allocation[cid] = svc._published[cid] = 6
-    svc._resuming_since[cid] = 985.0   # start hold (10 s lag + 10 s period) ends at 1005
     svc._last_control = 999.0
     offers = []
     client.publish_setpoint = lambda amps: None
@@ -431,8 +431,8 @@ def test_offer_changes_only_when_a_new_meter_report_arrives(tmp_path, monkeypatc
         asyncio.run(svc.control_loop())
     except Done:
         pass
-    assert offers[1:11] == [6] * 10, "no raise between meter reports"
-    assert offers[-1] == 11
+    assert offers[1:11] == [8] * 10, "one 2 A step, then nothing until the next report"
+    assert offers[-1] == 10
 
 
 def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):

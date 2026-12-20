@@ -59,6 +59,11 @@ from . import supervisor
 
 _LOG = logging.getLogger("ctek")
 
+# Most an offer may rise per meter report. Each step is checked against the
+# next reading before the following one, which bounds what a delayed meter can
+# hide to one step.
+RAMP_STEP = 2
+
 DEFAULT_VOLTAGE = 230.0
 TICK = 1.0
 
@@ -129,7 +134,6 @@ class Service:
         self.allocation: dict[str, int] = {c.id: 0 for c in self.clients}
         self.last_demands: dict = {}
         self._alloc_changed_at: dict[str, float] = {}
-        self._resuming_since: dict[str, float] = {}
         self.alloc_reason = "starting up"
         self.permitted = True
         self.cars_drawing = False
@@ -400,19 +404,22 @@ class Service:
             permitted = self.charging_permitted()
             allocation = allocate(room, demands, strategy=opts.allocation_strategy,
                                   total_cap=None if permitted else 0.0)
-            if permitted and problem is None and len(demands) == 1:
-                demand = demands[0]
-                cid = demand.id
-                previous = self.allocation.get(cid, 0)
-                started = self._resuming_since.get(cid)
-                target = allocation.per_charger[cid]
-                # Give the first offer time to show up in the meter before
-                # increasing it. Never hold back a reduction, including 0 A.
-                settling = max(MIN_METER_LAG, opts.meter_lag) + self.meter_cadence.period
-                if (started is not None and now - started < settling
-                        and previous >= demand.min_current and target > previous):
-                    allocation.per_charger[cid] = previous
-                    allocation.reason = f"{previous} A while the car starts"
+            if permitted and problem is None:
+                # Small ramp, one step per meter report: start at the minimum,
+                # then at most RAMP_STEP more per report. Reductions are taken
+                # in full at once.
+                for demand in demands:
+                    cid = demand.id
+                    previous = self.allocation.get(cid, 0)
+                    target = allocation.per_charger.get(cid, 0)
+                    if target <= previous:
+                        continue
+                    step = (demand.min_current if previous < demand.min_current
+                            else min(target, previous + RAMP_STEP))
+                    if step < target:
+                        allocation.per_charger[cid] = step
+                        allocation.reason = (f"ramping: {step} A now, up to {target} A "
+                                             f"in {RAMP_STEP} A steps per meter report")
             # Decide once per meter report. Between reports the house reading
             # is unchanged, so recomputing only reacts to the car's own ramp -
             # against a reading that does not yet contain it - and made the
@@ -441,10 +448,6 @@ class Service:
                 previous = self.allocation.get(cid, 0)
                 if offer != previous:
                     self._alloc_changed_at[cid] = now
-                if offer == 0:
-                    self._resuming_since.pop(cid, None)
-                elif previous == 0:
-                    self._resuming_since[cid] = now
             self.allocation = allocation.per_charger
             self.alloc_reason = allocation.reason
             self.last_decision = Decision(sum(self.allocation.values()), allocation.reason,
