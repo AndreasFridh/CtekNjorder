@@ -362,6 +362,20 @@ def test_ramp_seen_early_by_the_meter_does_not_stop_the_car(tmp_path, monkeypatc
         pass
     assert 0 not in sent and svc.allocation[cid] == 9
 
+    # A reading over the fuse that includes the car steps down to what the
+    # house really leaves, rather than stopping the car.
+    reading[:] = [10.0, 17.0, 10.0]
+    clock[0] = 1000.0
+    try:
+        asyncio.run(svc.control_loop())
+    except Done:
+        pass
+    assert sent == [8], "17 A on L2 minus the car's 9 A leaves 8 A, not a pause"
+    svc.allocation[cid] = svc._published[cid] = 9
+    svc._settled_other = [1.0, 6.0, 1.0]
+    sent.clear()
+    reading[:] = [10.0, 15.0, 10.0]
+
     # A house load rising on one phase is not mistaken for the car.
     reading[1] = 22.0
     clock[0] = 1000.0
@@ -381,6 +395,16 @@ def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):
     assert svc.snapshot()["chargers"][0]["available"] == 0
     svc.last_baseline[1] = 9.5
     assert svc.snapshot()["chargers"][0]["available"] == 6
+
+
+def test_allowance_reserves_all_three_phases_even_for_a_one_phase_car(tmp_path, monkeypatch):
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.hass.connected = True
+    svc.clients[0].state.ev_uses_phase = [1, 0, 0]
+    svc.last_baseline = [0.7, 10.6, 0.2]
+    assert svc.snapshot()["chargers"][0]["available"] == 0
 
 
 def test_a_snapshot_before_the_first_control_step_does_not_fail(tmp_path, monkeypatch):

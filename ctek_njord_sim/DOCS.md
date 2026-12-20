@@ -280,8 +280,16 @@ other_load = max(0, meter_current - EV_current_at_meter_sample)
 EV_budget  = max(0, main_fuse - safety_margin - other_load)
 ```
 
-With a 16 A main fuse, zero margin and 9 A of other load on the busiest
-phase, one three-phase charger gets a 7 A offer on the next control tick.
+The CTEK charger is symmetric: one setpoint applies to all three phases, so
+6 A allowed is 6 A on L1, L2 and L3. The offer is therefore limited by the
+busiest phase, even for a car that only charges on one. With a 16 A main
+fuse, zero margin and 9 A of other load on the busiest phase, the charger
+gets a 7 A offer on the next control tick.
+
+When the load rises, the offer steps down to what the house leaves - it is
+paused at 0 A only when that is below the charger's 6 A minimum. **Load per
+phase** shows the same allowance on every phase: the car's draw, plus the
+part of the allowance it is not using.
 There is no ramp or wait before the first safe offer. With one charger, after
 starting or resuming, increases wait one feedback window (meter lag plus one
 reporting interval) so the meter can reflect the first offer. Reductions and

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.32.0
+
+- The charger is treated as symmetric: every allowance occupies all three
+  phases, so the offer is always limited by the busiest phase, whichever
+  phases the car reports using.
+- A rising load steps the offer down to the current that is still free instead
+  of pausing, including when the reading already contains the car's ramp. 0 A
+  is sent only when less than the charger's minimum is left.
+- **Load per phase** shows the allowance on all three phases: house, car draw,
+  and the allowed but unused part.
+
 ## 0.31.1
 
 - Fixed charging stopping exactly when the car reached its allowance. A

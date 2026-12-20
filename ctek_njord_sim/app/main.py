@@ -264,12 +264,17 @@ class Service:
         common = min(max(0.0, current[p] - previous_other[p]) for p in loaded)
         return [min(possible[p], common) if p in loaded else 0.0 for p in range(3)]
 
-    def _phases_of(self, state: dict) -> tuple[int, ...]:
-        """Which meter phases this charger's car actually loads."""
-        rot = PHASE_ROTATIONS.get(state.get("phase_rotation") or "RST", (0, 1, 2))
-        uses = state.get("ev_uses_phase") or [1, 1, 1]
-        phases = tuple(rot[i] for i in range(3) if i < len(uses) and uses[i])
-        return phases or (0, 1, 2)
+    @staticmethod
+    def _phases_of(state: dict) -> tuple[int, ...]:
+        """
+        The meter phases one charger's allowance occupies: always all three.
+
+        The CTEK setpoint is a single per-phase value applied symmetrically,
+        so 6 A allowed is 6 A on L1, L2 and L3. `EvUsesPhase` only says what
+        the car happens to take; reserving all three is the conservative
+        reading and keeps the budget on the busiest phase.
+        """
+        return (0, 1, 2)
 
     def _ceiling_for(self, state: dict) -> int:
         """One charger's hard limit: its own rating, and the user's cap."""
@@ -381,14 +386,15 @@ class Service:
                 # The meter may already show a ramp the lag estimate places
                 # later; counting that ramp as house load stopped every car
                 # just as it reached its offer. Such credit may keep or lower
-                # an existing offer, never raise it, and never outvote a
-                # reading that is itself over the limit.
+                # an existing offer, never raise it. Over the limit it turns a
+                # pause into a step down to what the house really leaves.
                 credit = self._visible_ramp(current, possible_car, self._settled_other)
                 held_room = [max(0.0, limit - max(0.0, m - max(ev, c)))
                              for m, ev, c in zip(current, total_car, credit)]
-                room = [r if meter > limit else max(r, min(previous, held))
-                        for r, meter, previous, held
-                        in zip(room, current, offered, held_room)]
+                room = [max(r, min(previous, held))
+                        for r, previous, held in zip(room, offered, held_room)]
+                self.last_baseline = [max(0.0, m - max(ev, c))
+                                      for m, ev, c in zip(current, total_car, credit)]
             permitted = self.charging_permitted()
             allocation = allocate(room, demands, strategy=opts.allocation_strategy,
                                   total_cap=None if permitted else 0.0)
@@ -699,6 +705,8 @@ class Service:
                 "reason": d.reason if d else "starting up",
                 "headroom": d.headroom if d else [],
                 "baseline": d.baseline if d else [],
+                # Every CTEK setpoint applies to all three phases.
+                "car_allowed": [sum(self.allocation.values())] * 3,
                 "allocation": self.alloc_reason,
             },
             "limits": {

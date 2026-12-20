@@ -62,6 +62,7 @@ header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16p
   position:relative}
 .seg{height:100%;transition:width .4s ease}
 .seg.base{background:var(--baseline)}
+.seg.allowed{background:repeating-linear-gradient(45deg,var(--car) 0 3px,transparent 3px 7px);opacity:.55}
 .seg.car{background:var(--car)}
 .limit{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--bad);opacity:.8}
 .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:11px;flex-wrap:wrap}
@@ -229,6 +230,7 @@ body.offline .card,body.offline .tabs{opacity:.5;filter:grayscale(.6)}
     <div class="legend">
       <span><i class="sw" style="background:var(--baseline)"></i>House</span>
       <span><i class="sw" style="background:var(--car)"></i>Car</span>
+      <span><i class="sw seg allowed"></i>Allowed, unused</span>
       <span><i class="sw" style="background:var(--free)"></i>Spare</span>
       <span><i class="sw" style="background:var(--bad)"></i>Fuse limit</span>
     </div>
@@ -413,21 +415,26 @@ function renderPhases(s) {
   const house = s.house.current;
   // Use the same sample for both segments, not live draw on a delayed baseline.
   const base = s.decision.baseline && s.decision.baseline.length ? s.decision.baseline : null;
-  const scale = Math.max(fuse, ...(house || [0])) * 1.06;
+  // The charger is symmetric: its allowance occupies every phase equally.
+  const allowed = (s.decision.car_allowed || [0, 0, 0])[0] || 0;
+  const scale = Math.max(fuse, ...(house || [0]), ...(base || [0]).map(b => b + allowed)) * 1.06;
   let out = '';
   for (let i = 0; i < 3; i++) {
     const total = house ? house[i] : 0;
     const b = base ? base[i] : total;
     const c = Math.max(0, total - b);
+    const unused = Math.max(0, allowed - c);
     const over = total > fuse - margin;
     out += `<div class="phase">
       <div class="lbl"><span>L${i + 1}</span>
         <span class="muted">house <b>${b.toFixed(1)}</b> + car <b>${c.toFixed(1)}</b>
+        of <b>${allowed}</b> allowed
         = <b style="color:${over ? 'var(--bad)' : 'inherit'}">${total.toFixed(1)} A</b>
         of ${fuse} A</span></div>
       <div class="bar">
         <div class="seg base" style="width:${Math.min(100, b / scale * 100)}%"></div>
         <div class="seg car" style="width:${Math.min(100, c / scale * 100)}%"></div>
+        <div class="seg allowed" style="width:${Math.min(100, unused / scale * 100)}%"></div>
         <div class="limit" style="left:${Math.min(100, fuse / scale * 100)}%"></div>
       </div></div>`;
   }
