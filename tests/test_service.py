@@ -340,3 +340,46 @@ def test_meter_mirror_is_staggered(monkeypatch):
     assert sent == [primary]
     pending[-1]()
     assert sent == [primary, mirror]
+
+def test_charge_enable_off_reports_the_main_fuse_so_the_charger_pauses(tmp_path, monkeypatch):
+    svc, client = _wired(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.charge_enable_entity = "input_boolean.cheap"
+    svc.hass.raw["input_boolean.cheap"] = "off"
+    reported, written = [], []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: reported.append(args[0]))
+    monkeypatch.setattr(client._c, "publish", lambda *args, **kwargs: written.append(args))
+
+    svc.meter_step(10, 100)
+    # A real reading above the fuse is never lowered.
+    assert reported == [[19.9, 16.0, 16.0]]
+    assert svc.snapshot()["charging_permitted"] is False
+    assert written == [], "still no setpoint: the charger pauses itself"
+
+    # Turning it on reports the real meter at once, not at the next interval.
+    svc.hass.raw["input_boolean.cheap"] = "on"
+    svc.meter_step(11, 101)
+    assert reported[-1] == [19.9, 8.2, 4.1]
+
+
+def test_charge_enable_holds_the_charger_even_without_a_meter(tmp_path, monkeypatch):
+    # The full-house reading can only make the charger back off, so it is
+    # sent even when the real meter is stale.
+    svc, client = _wired(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 20
+    svc.opts.charge_enable_entity = "switch.charge"
+    svc.hass.raw["switch.charge"] = "off"
+    reported = []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: reported.append(args[0]))
+    svc.meter_step(10, 100 + svc.opts.stale_timeout + 1)
+    assert reported == [[20.0, 20.0, 20.0]]
+
+
+def test_an_unavailable_gate_allows_charging(tmp_path, monkeypatch):
+    svc, client = _wired(tmp_path, monkeypatch)
+    svc.opts.charge_enable_entity = "input_boolean.cheap"
+    svc.hass.raw["input_boolean.cheap"] = "unavailable"
+    reported = []
+    monkeypatch.setattr(client, "publish_meter_data", lambda *args: reported.append(args[0]))
+    svc.meter_step(10, 100)
+    assert reported == [[19.9, 8.2, 4.1]]

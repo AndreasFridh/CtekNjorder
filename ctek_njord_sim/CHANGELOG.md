@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+- **Charge enable** is back. While the entity is off, every phase is reported
+  to the charger at the **Main fuse** current, so its own balancing sees no
+  spare capacity and pauses the car; when it turns on, the real meter is
+  reported immediately. Still no setpoints are sent. Blank or unavailable
+  means charging is allowed. A red banner and shaded chart spans show when it
+  is off.
+- **Main fuse** is used again rather than being for charts only. Set it to the
+  same value as in the CTEK app.
+
 ## 1.0.0
 
 The meter-only mode from 0.36 is now the only mode. Field tests showed the

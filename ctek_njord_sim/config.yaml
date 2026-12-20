@@ -1,5 +1,5 @@
 name: CtekNjorder
-version: "1.0.0"
+version: "1.1.0"
 slug: ctek_njord_sim
 description: >-
   Replaces the CTEK Nanogrid Air. Reports your meter's per-phase current from
@@ -42,6 +42,7 @@ options:
   voltage_entities: []
   power_in_entity: ""
   power_out_entity: ""
+  charge_enable_entity: ""
   price_entity: ""
   currency: "SEK"
   stale_timeout: 30
@@ -77,7 +78,7 @@ schema:
     - str?
   power_in_entity: str?
   power_out_entity: str?
-  charge_enable_entity: str? # Legacy saved option; no longer used.
+  charge_enable_entity: str?
   price_entity: str?
   currency: str?
   stale_timeout: int(5,600)

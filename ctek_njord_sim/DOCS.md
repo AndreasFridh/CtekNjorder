@@ -18,8 +18,9 @@ the network, the charger receives two sets of meter data. Unplug the adapter or
 block it at your router. It needs no reset and recovers on its own if you put
 it back.
 
-**Set your main fuse in the CTEK app.** That is the limit the charger balances
-against. The add-on's **Main fuse** setting only draws the line on the charts.
+**Set your main fuse in the CTEK app**, and the same value as **Main fuse**
+here. The charger balances against the CTEK value; the add-on uses its own to
+pause charging (below) and to draw the fuse line on the charts.
 
 You do **not** need to unpair, factory-reset, or reconfigure the charger
 otherwise.
@@ -90,13 +91,32 @@ add-on reports 230 V and power derived from current.
 nothing to the charger. Check that the dashboard's meter matches your meter,
 then turn **Dry run** off on the Settings tab. It applies immediately.
 
+## Charging only when you want it
+
+**Charge enable** takes an entity Home Assistant switches on and off, such as
+an `input_boolean` driven by your price automation. While it is **off**, the
+add-on reports every phase at the **Main fuse** current (a real reading above
+it is never lowered), so the charger sees no spare capacity and pauses the car
+itself. When it turns back on, the real meter is reported at once and the
+charger resumes.
+
+No setpoint is sent either way - the charger's own balancing does the pausing.
+Leave the entity blank and charging is always allowed; `unavailable`,
+`unknown` or anything unrecognised also mean allowed, so a dropped sensor
+cannot leave a car uncharged overnight. While it is off the dashboard shows a
+red banner and the charging chart shades those spans.
+
+Set **Main fuse** to at least the value in the CTEK app: reported below it,
+the charger would still see spare capacity and keep charging.
+
 ## If the meter stops
 
 If a phase has neither reported nor been confirmed by Home Assistant for
 **Stale timeout** seconds, the add-on stops reporting and says so in a red
 banner. The charger then falls back to its own safe behaviour rather than
 balancing against a reading that is no longer true. Reporting resumes as soon
-as the readings return.
+as the readings return. While **Charge enable** is off the full-fuse reading is
+still sent, since it can only make the charger back off.
 
 Home Assistant sends no event when a sensor re-reports an unchanged value, so
 the add-on asks it every 10 seconds to confirm a quiet value is still current.
@@ -158,7 +178,8 @@ the meter data actually uses.
 | `charger_username` / `charger_password` | empty | Not needed; the broker is anonymous. |
 | `adapter_serial` | empty | The serial we announce as. Any stable string works. |
 | `current_entities` | — | **Required.** Three entity IDs, amps, one per phase. |
-| `main_fuse` | `25` | Your main breaker per phase. Charts only; the charger's limit is set in the CTEK app. |
+| `main_fuse` | `25` | Your main breaker per phase, the same as in the CTEK app. Reported on every phase while Charge enable is off. |
+| `charge_enable_entity` | — | Optional. While off, the charger is made to pause. Blank or unavailable means allowed. |
 | `voltage_entities` | — | Optional. Defaults to 230 V per phase. |
 | `power_in_entity` / `power_out_entity` | — | Optional. Derived from current if unset. |
 | `price_entity` | — | Optional. Price per kWh; unit read from the entity. |
@@ -171,9 +192,8 @@ the meter data actually uses.
 | `log_level` | `info` | Use `debug` for more detail. |
 
 Options from 0.x that steered the charger - `max_charge_current`,
-`safety_margin`, `allocation_strategy`, `charge_enable_entity`, `meter_lag`,
-`control_interval`, `phase_rotation` and `meter_only_beta` - are no longer
-used. Saved values are accepted and ignored.
+`safety_margin`, `allocation_strategy`, `meter_lag`, `control_interval`,
+`phase_rotation` and `meter_only_beta` - are no longer used. Saved values are accepted and ignored.
 
 ## Troubleshooting
 

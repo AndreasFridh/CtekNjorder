@@ -49,8 +49,10 @@ SPECS: tuple[Spec, ...] = (
               "point, INCLUDING the charger. Forwarded to the charger as they "
               "are: it balances its own load against them."),
     Spec("main_fuse", "Main fuse", "int", "Meter", min=6, max=125, unit="A",
-         help="Your main breaker per phase. Shown on the charts only - the "
-              "limit that protects it is set in the CTEK app."),
+         help="Your main breaker per phase - the same value as in the CTEK "
+              "app, never lower. While Charge enable is off every phase is "
+              "reported at this current, so the charger sees no spare "
+              "capacity and pauses."),
     Spec("voltage_entities", "Voltage sensors", "entity3", "Meter", restart=True,
          unit="V", advanced=True,
          help="Optional. Defaults to 230 V per phase."),
@@ -60,6 +62,13 @@ SPECS: tuple[Spec, ...] = (
          unit="kW", advanced=True, help="Optional. Solar export."),
 
     # --- automation ---
+    Spec("charge_enable_entity", "Charge enable", "entity", "Automation",
+         restart=True, kind="switch",
+         help="Optional. An input_boolean, switch or binary_sensor. While it "
+              "is off, the meter is reported as fully loaded (every phase at "
+              "the main fuse), so the charger pauses; when it turns on the "
+              "real readings resume. Blank, unavailable or unrecognised all "
+              "mean charging is allowed."),
     Spec("price_entity", "Electricity price", "entity", "Automation",
          restart=True, kind="price",
          help="Optional. Current price per kWh. Used to cost each charging "

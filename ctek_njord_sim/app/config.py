@@ -31,7 +31,8 @@ class Options:
     # [{name, host, port, serial, enabled}]
     chargers: list[dict] = field(default_factory=list)
 
-    # Display only: the line on the charts. The charger enforces its own.
+    # Main breaker per phase. Reported as every phase's current while the
+    # charge-enable entity is off, so the charger's own balancing pauses.
     main_fuse: int = 25
 
     current_entities: list[str] = field(default_factory=list)
@@ -39,6 +40,7 @@ class Options:
     power_in_entity: str = ""
     power_out_entity: str = ""
 
+    charge_enable_entity: str = ""
     price_entity: str = ""
     currency: str = "SEK"
 

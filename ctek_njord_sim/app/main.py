@@ -31,7 +31,7 @@ import unicodedata
 
 from .activity import ChargingActivity
 from .config import Options
-from .costs import CostTracker, price_per_kwh
+from .costs import CostTracker, charging_allowed, price_per_kwh
 from .ctek import CtekClient
 from .hass import HassClient
 from .netmon import LinkMonitor
@@ -81,7 +81,7 @@ class Service:
             opts.current_entities
             + opts.voltage_entities
             + [e for e in (opts.power_in_entity, opts.power_out_entity,
-                           opts.price_entity) if e]
+                           opts.charge_enable_entity, opts.price_entity) if e]
         )
 
         self.activity = ChargingActivity()
@@ -118,6 +118,7 @@ class Service:
         self._last_meter = -1e9
         self._last_status = 0.0
         self._reported: dict[str, tuple] = {}
+        self.permitted = True
 
     def _record_session(self, cid: str, session) -> None:
         """Hand a finished session to the log, named as the user named it."""
@@ -161,6 +162,23 @@ class Service:
             return None
         return price_per_kwh(self.hass.value(self.opts.price_entity),
                              self.hass.units.get(self.opts.price_entity))
+
+    def charging_permitted(self) -> bool:
+        if not self.opts.charge_enable_entity:
+            return True
+        return charging_allowed(self.hass.state(self.opts.charge_enable_entity))
+
+    def held_reading(self, current: list[float] | None) -> list[float]:
+        """
+        The reading reported while charging is not allowed: a full house.
+
+        Every phase at the main fuse leaves the charger's own balancing no
+        spare current, so it pauses the car. Overstating load can only reduce
+        charging, so this is the safe direction - and the real reading
+        resumes the moment charging is allowed again.
+        """
+        fuse = float(self.opts.main_fuse)
+        return [max(c, fuse) for c in current] if current else [fuse] * 3
 
     @staticmethod
     def _to_meter_phases(current: list[float], rotation: str | None) -> list[float]:
@@ -259,19 +277,38 @@ class Service:
                 _LOG.info("meter: readings back")
             self.meter_problem = problem
 
+        permitted = self.charging_permitted()
+        if permitted != self.permitted:
+            self.permitted = permitted
+            if permitted:
+                self.activity.add("Charge enable", "On: reporting the real meter again")
+            else:
+                self.activity.add("Charge enable", f"Off: reporting every phase at "
+                                  f"{self.opts.main_fuse} A so the charger pauses")
+            _LOG.info("charge enable %s", "on" if permitted else "off")
+            # Act at once rather than at the next meter interval.
+            self._last_meter = -1e9
+
         cars = self.car_draw()
         self.history.add(
             wall,
             [round(c, 1) for c in current] if current else None,
             [round(a, 1) for a in cars],
             self._charger_limit(),
+            blocked=not permitted,
         )
         self._log_charger_changes()
 
-        if problem or now - self._last_meter < self.opts.meter_interval:
+        # A full-house reading can only make the charger back off, so it is
+        # reported even when the real meter is unavailable.
+        if (problem and permitted) or now - self._last_meter < self.opts.meter_interval:
             return
         voltage = self.house_voltage()
-        p_in, p_out = self.house_power(current, voltage)
+        if permitted:
+            p_in, p_out = self.house_power(current, voltage)
+        else:
+            current = self.held_reading(current)
+            p_in, p_out = sum(c * v for c, v in zip(current, voltage)) / 1000.0, 0.0
         sent = False
         for client in self.clients:
             if client.connected.is_set() and client.topics is not None:
@@ -429,6 +466,8 @@ class Service:
                 "interval": self.opts.meter_interval,
             },
             "main_fuse": self.opts.main_fuse,
+            "charging_permitted": self.permitted,
+            "gate_entity": self.opts.charge_enable_entity or None,
             "charger_limit": self._charger_limit(),
             "error": self.last_error,
         }

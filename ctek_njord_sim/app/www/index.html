@@ -362,6 +362,11 @@ function renderBanners(s) {
     out += banner('bad',
       `<b>Not reporting the meter.</b>&nbsp;${esc(s.meter.problem)}. ` +
       'The charger falls back to its own safe behaviour until readings return.');
+  if (s.charging_permitted === false)
+    out += banner('bad',
+      '<b>Charging not allowed.</b>&nbsp;' + esc(s.gate_entity || 'Charge enable') +
+      ` is off, so every phase is reported at the ${esc(s.main_fuse)} A main fuse and the ` +
+      'charger pauses. The real meter is reported again as soon as it turns on.');
   if (s.dry_run)
     out += banner('warn', '<b>Dry run.</b>&nbsp;Connected and watching, but nothing is sent to the charger. Turn this off under Settings to report the meter — and take any real Nanogrid Air off the network first.');
   // Distinguish "never answered" - most likely an address for a charger that
@@ -410,7 +415,7 @@ function renderPhases(s) {
   $('#phases').innerHTML = out;
   const sent = m.sent
     ? `Reported to the charger ${m.sent_age != null ? Math.round(m.sent_age) + ' s ago' : ''}: ` +
-      `<b>${m.sent.map(v => v.toFixed(1)).join(' / ')} A</b> (house and car together, as measured).`
+      `<b>${m.sent.map(v => v.toFixed(1)).join(' / ')} A</b> (${s.charging_permitted === false ? 'held at the main fuse: charging not allowed' : 'house and car together, as measured'}).`
     : (s.dry_run ? 'Dry run: nothing is reported to the charger.' : 'Nothing reported to the charger yet.');
   $('#metermeta').innerHTML = sent +
     (m.period != null ? ` Meter reports every ${m.period} s${m.measured ? '' : ' (assumed)'}.` : '');
@@ -518,6 +523,8 @@ function renderState(s) {
 
   let reason;
   if (!bound.length) reason = 'Waiting for the charger to connect.';
+  else if (s.charging_permitted === false)
+    reason = 'Charging not allowed: the meter is reported at the main fuse so the charger pauses.';
   else if (bound.some(c => c.charging))
     reason = 'Charging. The charger balances its own load against the meter we report.';
   else if (s.charger_limit === 0)
@@ -696,12 +703,14 @@ function renderCharts(h) {
     { label: 'Charger limit', color: css('--ok'), values: h.setpoint, width: 2, step: true },
     ...(maxLimit ? [{ values: maxLimit, color: css('--ok') + '77', step: true }] : []),
     { label: 'Car draw', color: css('--car'), values: used, width: 1.6 },
-  ], { n, spanMin, floor: 16 });
+  ], { n, spanMin, floor: 16, bands: h.blocked });
   legend($('#leg-charge'), [
     { label: coarse ? 'Lowest limit / min.' : 'Charger limit', color: css('--ok'),
       value: lastOf(h.setpoint) == null ? '–' : lastOf(h.setpoint) + ' A' },
     ...(maxLimit ? [{ label: 'Highest limit / min.', color: css('--ok') + '77' }] : []),
     { label: coarse ? 'Peak draw / min.' : 'Car draw (peak phase)', color: css('--car'), value: amps(lastOf(used)) },
+    ...((h.blocked || []).some(Boolean)
+      ? [{ label: 'Charging not allowed', color: css('--bad') + '44' }] : []),
   ]);
 }
 

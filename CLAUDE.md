@@ -67,6 +67,9 @@ add-on reports. A wrong reading trips a breaker or, at worst, overloads wiring.
   the charger balanced against a house that did not exist.
 - **Stale is silent.** A missing, invalid or unconfirmed reading is not
   reported at all, so the charger falls back to its own safe behaviour.
+- **Pausing is a full house, not a setpoint.** With charge enable off, every
+  phase is reported at `max(reading, main_fuse)`. Never report less than the
+  real reading.
 
 ## Never commit
 
