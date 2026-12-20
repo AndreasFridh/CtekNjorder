@@ -238,9 +238,12 @@ class Service:
         for client in self.clients:
             st = client.state.snapshot()
             fresh = client.connected.is_set() and st["age"] <= self.opts.stale_timeout
+            # State 0 is the charger's "no car"; anything else it reports
+            # means a car is connected. Unknown while offline or stale.
+            plugged = None if not fresh or st["state"] is None else st["state"] != 0
             self.costs.update(
                 wall, client.id, max(st["current"], default=0.0) if fresh else 0.0,
-                st["energy"] if fresh else None, price,
+                st["energy"] if fresh else None, price, plugged=plugged,
             )
     # ---------- the job: report the meter ----------
 

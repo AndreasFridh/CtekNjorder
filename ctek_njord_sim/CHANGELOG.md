@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- A charging session is now one plug-in: it starts when a car is connected and
+  ends when the cable is unplugged or the car has stopped drawing for 30
+  minutes. Pauses by the charger's balancing no longer split it into many
+  short sessions. Without a charger state, sessions still follow the current.
+- Existing sessions split that way (less than 30 minutes apart) are rejoined
+  once on start-up.
+
 ## 1.1.0
 
 - **Charge enable** is back. While the entity is off, every phase is reported

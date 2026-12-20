@@ -33,7 +33,7 @@ def record(started, energy=10.0, cost=20.0, charger="a", name="Garage",
         "energy_kwh": energy, "cost": cost, "currency": "SEK",
         "peak_current": 16.0, "avg_current": 14.0,
         "avg_price": round(cost / energy, 3) if energy else None,
-        "min_price": 1.0, "max_price": 3.0,
+        "min_price": 1.0, "max_price": 3.0, "v2": True,
     }
 
 
@@ -218,3 +218,99 @@ def test_blips_recorded_by_older_versions_are_dropped_on_load(data_dir):
     assert len(SessionLog(data_dir).sessions) == 1
     with open(path) as f:
         assert len(f.read().splitlines()) == 1
+
+
+# ---------- one plug-in is one session ----------
+
+def _plugged_run(t, steps):
+    """steps: (seconds, drawn, plugged) held for that long, sampled every 10 s."""
+    now, counter = 0.0, 0
+    for seconds, drawn, plugged in steps:
+        end = now + seconds
+        while now < end:
+            counter += int(drawn * 230 * 3 * 10 / 3600)
+            t.update(now, "a", drawn=drawn, energy_counter=counter, price=1.75, plugged=plugged)
+            now += 10.0
+    return now
+
+
+def test_pauses_while_plugged_in_stay_one_session():
+    # Field, 2026-12-20: one afternoon's charging, paused and resumed by the
+    # charger's own balancing, was listed as eight sessions of 0-35 min.
+    done = []
+    t = CostTracker(on_complete=lambda cid, s: done.append(s))
+    end = _plugged_run(t, [
+        (60, 0.0, True),        # plugged in, car waking
+        (540, 7.0, True),
+        (300, 0.0, True),       # paused through a house peak
+        (900, 13.0, True),
+        (600, 0.4, True),       # paused again, car awake
+        (300, 12.0, True),
+        (120, 0.0, False),      # unplugged
+    ])
+    assert len(done) == 1
+    s = done[0]
+    assert s.started == 0.0
+    assert s.ended == pytest.approx(end - 120, abs=10)
+    assert s.charging_s == pytest.approx(540 + 900 + 300, abs=40)
+
+
+def test_a_brief_no_car_state_is_not_an_unplug():
+    # The charger reported State 0 for ~20 s while cycling a paused car.
+    done = []
+    t = CostTracker(on_complete=lambda cid, s: done.append(s))
+    _plugged_run(t, [(300, 10.0, True), (20, 0.0, False), (300, 10.0, True)])
+    assert done == [] and t.session_for("a") is not None
+
+
+def test_a_car_finished_but_left_plugged_in_ends_its_session():
+    done = []
+    t = CostTracker(on_complete=lambda cid, s: done.append(s))
+    _plugged_run(t, [(600, 10.0, True), (t.FINISHED_AFTER + 60, 0.0, True)])
+    assert len(done) == 1
+    assert done[0].ended == pytest.approx(590, abs=10)
+    assert t.session_for("a") is None, "no new session while it just sits there"
+
+
+def test_without_a_plug_state_sessions_follow_the_current():
+    done = []
+    t = CostTracker(on_complete=lambda cid, s: done.append(s))
+    _plugged_run(t, [(300, 10.0, None), (t.IDLE_GRACE + 30, 0.0, None)])
+    assert len(done) == 1
+
+def test_legacy_fragments_of_one_plug_in_are_rejoined(tmp_path):
+    # The field log: one afternoon listed as eight sessions a few minutes apart.
+    import json
+    rows = [
+        {"charger": "a", "started": 0, "ended": 540, "energy_kwh": 0.69, "cost": 1.21,
+         "charging_s": 540, "peak_current": 7.4, "duration_s": 540},
+        {"charger": "a", "started": 1020, "ended": 1920, "energy_kwh": 1.43, "cost": 2.50,
+         "charging_s": 900, "peak_current": 13.4, "duration_s": 900},
+        {"charger": "b", "started": 100, "ended": 200, "energy_kwh": 0.5, "cost": 1.0,
+         "charging_s": 100, "peak_current": 10.0, "duration_s": 100},
+        # Hours later: a different plug-in.
+        {"charger": "a", "started": 20000, "ended": 21000, "energy_kwh": 2.0, "cost": 3.5,
+         "charging_s": 1000, "peak_current": 12.0, "duration_s": 1000},
+    ]
+    (tmp_path / "sessions.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    log = SessionLog(str(tmp_path))
+    a = [r for r in log.list(charger="a")]
+    assert len(a) == 2
+    first = a[-1]
+    assert (first["started"], first["ended"], first["duration_s"]) == (0, 1920, 1920)
+    assert first["energy_kwh"] == pytest.approx(2.12)
+    assert first["charging_s"] == 1440 and first["peak_current"] == 13.4
+    assert len(log.list(charger="b")) == 1
+    # Persisted, so it is not redone every start.
+    assert len((tmp_path / "sessions.jsonl").read_text().splitlines()) == 3
+
+
+def test_new_sessions_are_never_rejoined(tmp_path):
+    # A real unplug and replug minutes apart is two sessions.
+    import json
+    rows = [{"charger": "a", "started": 0, "ended": 600, "energy_kwh": 1.0, "cost": 1.0,
+             "peak_current": 10.0, "v2": True},
+            {"charger": "a", "started": 700, "ended": 1300, "energy_kwh": 1.0, "cost": 1.0,
+             "peak_current": 10.0, "v2": True}]
+    (tmp_path / "sessions.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    assert len(SessionLog(str(tmp_path)).list()) == 2

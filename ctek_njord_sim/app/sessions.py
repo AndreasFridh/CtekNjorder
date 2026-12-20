@@ -19,12 +19,55 @@ import os
 import time
 from collections import deque
 
-from .costs import is_trivial
+from .costs import CostTracker, is_trivial
 
 _LOG = logging.getLogger(__name__)
 
 KEEP = 500                 # sessions retained; years of daily charging
 COMPACT_AT = KEEP * 2
+# Records from before 1.2.0 split one plug-in at every pause. Fragments closer
+# together than a finished car's idle time are rejoined on load.
+REJOIN_GAP = CostTracker.FINISHED_AFTER
+
+
+def merge(a: dict, b: dict) -> dict:
+    """One session from two consecutive fragments of the same plug-in."""
+    energy = (a.get("energy_kwh") or 0.0) + (b.get("energy_kwh") or 0.0)
+    cost = (a.get("cost") or 0.0) + (b.get("cost") or 0.0)
+    charging = (a.get("charging_s") or 0) + (b.get("charging_s") or 0)
+    prices = [p for p in (a.get("min_price"), b.get("min_price"),
+                          a.get("max_price"), b.get("max_price")) if p is not None]
+    out = {**a,
+           "ended": b.get("ended", a.get("ended")),
+           "energy_kwh": round(energy, 3),
+           "cost": round(cost, 3),
+           "charging_s": charging,
+           "peak_current": max(a.get("peak_current") or 0.0, b.get("peak_current") or 0.0),
+           "avg_price": round(cost / energy, 3) if energy > 0.001 else None,
+           "min_price": min(prices) if prices else None,
+           "max_price": max(prices) if prices else None}
+    out["duration_s"] = round(out["ended"] - out["started"])
+    if charging > 0:
+        out["avg_current"] = round(energy * 1000 / (charging / 3600.0) / (3 * 230.0), 1)
+    return out
+
+
+def rejoin(rows: list[dict]) -> list[dict]:
+    """Join fragments of one plug-in, per charger, in time order."""
+    out: list[dict] = []
+    last: dict[str, int] = {}
+    for row in sorted(rows, key=lambda r: r.get("started", 0)):
+        cid = row.get("charger")
+        i = last.get(cid)
+        # Only legacy fragments: a newer record is already one plug-in, and two
+        # of them close together are a genuine unplug and replug.
+        if (i is not None and not row.get("v2") and not out[i].get("v2")
+                and row.get("started", 0) - out[i].get("ended", 0) < REJOIN_GAP):
+            out[i] = merge(out[i], row)
+        else:
+            last[cid] = len(out)
+            out.append(row)
+    return out
 
 
 class SessionLog:
@@ -63,7 +106,9 @@ class SessionLog:
             _LOG.warning("Could not read the session log: %s", e)
             return
 
-        rows.sort(key=lambda r: r.get("started", 0))
+        before = len(rows)
+        rows = rejoin(rows)
+        rejoined = before - len(rows)
         self.sessions.extend(rows[-KEEP:])
         self._appended = len(rows)
         _LOG.info("Restored %d charging sessions%s", len(self.sessions),
@@ -72,7 +117,9 @@ class SessionLog:
             # Recorded before 0.20.3 while the charger kept waking the car.
             _LOG.info("Dropped %d charging sessions that were a car waking, "
                       "not charging", trivial)
-        if bad or trivial or self._appended > COMPACT_AT:
+        if rejoined:
+            _LOG.info("Rejoined %d session fragments split by charging pauses", rejoined)
+        if bad or trivial or rejoined or self._appended > COMPACT_AT:
             self._compact()
 
     def _compact(self) -> None:

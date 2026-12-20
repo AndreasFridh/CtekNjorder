@@ -138,6 +138,8 @@ class Session:
             "avg_price": round(self.cost / energy_kwh, 3) if energy_kwh > 0.001 else None,
             "min_price": self.min_price,
             "max_price": self.max_price,
+            # One plug-in per record, never fragments to rejoin (1.2.0+).
+            "v2": True,
         }
 
 
@@ -155,10 +157,26 @@ def is_trivial(energy_kwh: float, peak_current: float) -> bool:
 
 
 class CostTracker:
-    """Follows each charger's current session and totals the cost."""
+    """
+    Follows each charger's current session and totals the cost.
+
+    A session is one plug-in: it starts when a car is connected and ends when
+    the cable is unplugged, or when the car has stopped drawing for good. The
+    charger's own balancing pauses and resumes a car many times within one
+    plug-in - at start-up, and whenever the house needs the current - and
+    splitting on those pauses listed one charge as a column of short
+    sessions. Without a plug state (charger not reporting one), sessions fall
+    back to following current draw with a short grace.
+    """
 
     START_ABOVE = 0.5      # amps that count as "a session has begun"
-    IDLE_GRACE = 120.0     # seconds below that before the session is closed
+    IDLE_GRACE = 120.0     # no plug state: seconds idle before the session is closed
+    # Plugged in but not drawing for this long: the car has finished (or will
+    # not charge). A later draw while still plugged in starts a new session.
+    FINISHED_AFTER = 30 * 60.0
+    # `State` 0 must hold this long before it counts as unplugged; the charger
+    # was seen reporting it for ~20 s while cycling a paused car.
+    UNPLUG_CONFIRM = 60.0
     KEEP_SESSIONS = 20     # completed sessions retained per charger
 
     def __init__(self, on_complete=None):
@@ -166,19 +184,36 @@ class CostTracker:
         self.completed: dict[str, list[Session]] = {}
         self._drawing_since: dict[str, float] = {}
         self._previously_drawing: set[str] = set()
+        self._unplugged_since: dict[str, float] = {}
+        # Charger left plugged in after a finished session: no new session
+        # until it draws again.
+        self._finished: set[str] = set()
         # Called with (charger_id, Session) when a session ends, so storage is
         # somebody else's problem.
         self._on_complete = on_complete
 
     def update(self, now: float, cid: str, drawn: float,
-               energy_counter: int | None, price: float | None) -> None:
+               energy_counter: int | None, price: float | None,
+               plugged: bool | None = None) -> None:
+        """`plugged`: the charger says a car is connected; None if unknown."""
         drawing = drawn > self.START_ABOVE
         if drawing:
             self._drawing_since[cid] = now
+            self._finished.discard(cid)
+
+        if plugged is False:
+            self._unplugged_since.setdefault(cid, now)
+        else:
+            self._unplugged_since.pop(cid, None)
+        unplugged_at = self._unplugged_since.get(cid)
+        unplugged = unplugged_at is not None and now - unplugged_at >= self.UNPLUG_CONFIRM
+        if unplugged:
+            self._finished.discard(cid)
 
         session = self.active.get(cid)
 
-        if drawing and session is None:
+        starts = drawing or (plugged is True and cid not in self._finished)
+        if starts and session is None and not unplugged:
             session = Session(started=now, _counter=energy_counter, _last_seen=now)
             self.active[cid] = session
             _LOG.debug("[%s] charging session started", cid)
@@ -218,9 +253,19 @@ class CostTracker:
         else:
             self._previously_drawing.discard(cid)
         if session is not None and not drawing:
-            last = self._drawing_since.get(cid, session.started)
-            if now - last >= self.IDLE_GRACE:
-                session.ended = last
+            last = max(self._drawing_since.get(cid, session.started), session.started)
+            if unplugged:
+                end_at = unplugged_at
+            elif plugged is True:
+                end_at = last if now - last >= self.FINISHED_AFTER else None
+                if end_at is not None:
+                    self._finished.add(cid)
+            elif plugged is None and now - last >= self.IDLE_GRACE:
+                end_at = last
+            else:
+                end_at = None
+            if end_at is not None:
+                session.ended = end_at
                 self.active.pop(cid, None)
                 self._drawing_since.pop(cid, None)
                 if is_trivial(session.energy_wh / 1000.0, session.peak_current):

@@ -1,5 +1,5 @@
 name: CtekNjorder
-version: "1.1.0"
+version: "1.2.0"
 slug: ctek_njord_sim
 description: >-
   Replaces the CTEK Nanogrid Air. Reports your meter's per-phase current from

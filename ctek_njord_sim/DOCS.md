@@ -152,8 +152,17 @@ the charger's own energy meter.
 The **Sessions** tab lists every completed charging session and keeps them
 across restarts: which charger, the day, start and end, how long it ran, how
 long it actually charged, energy, cost, the average price paid, and the peak
-current drawn. Sessions are inferred from the charger's reported current; a
-long pause can split one.
+current drawn.
+
+A session is one plug-in. It starts when the charger reports a car connected
+and ends when the cable is unplugged (the charger reports no car for over a
+minute), or when the car has stopped drawing for 30 minutes while still
+plugged in - it has finished. Pauses in between, from the charger's own
+balancing or the car, stay part of the same session: **Charging** shows how
+long it actually drew current.
+
+Sessions recorded before 1.2.0 were split at every pause; fragments less than
+30 minutes apart are rejoined once, on the first start after updating.
 
 ## Raw MQTT topics
 
