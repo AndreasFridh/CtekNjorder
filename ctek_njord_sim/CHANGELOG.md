@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.35.0
+
+- Fixed the charger stopping itself while charging. Its built-in balancer
+  (active when Nanogrid Air is enabled in the CTEK app) counts its own car as
+  house load: with L2 at 19.9 A, 11.3 A of it the car, it commanded 0 A and
+  obeyed within a second. A charger we allow to charge now receives the house
+  load - meter minus every car - in its meter data, so its own figure matches
+  ours. A paused charger still receives the overloaded hold reading.
+- Clearer activity log: every change of offer is one line with the reason and
+  the numbers behind it (meter, house load, room, car draw); charger states
+  are named; heartbeat repeats of the same setpoint are no longer listed.
+
 ## 0.34.2
 
 - Fixed a steady charge being paused about a minute in. While the car charged

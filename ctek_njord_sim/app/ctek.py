@@ -433,7 +433,9 @@ class CtekClient:
         if amps == 0 and self._meter_mirror is not None:
             self._meter_mirror.cancel()
             self._meter_mirror = None
-        self.activity.add(self.name, f"{'Dry run: would request' if self.dry_run else 'Requesting'} {amps} A")
+        if amps != self._sent_value or self.dry_run:
+            # Heartbeat repeats of the same value are not news.
+            self.activity.add(self.name, f"{'Dry run: would send' if self.dry_run else 'Sent'} {amps} A")
         if not self.dry_run:
             with self.state._lock:
                 self.state.foreign.sent(time.time(), amps)

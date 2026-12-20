@@ -442,6 +442,57 @@ def test_offer_changes_only_when_a_new_meter_report_arrives(tmp_path, monkeypatc
     assert offers[-1] == 10
 
 
+def test_charger_is_shown_house_load_without_its_own_car(tmp_path, monkeypatch):
+    # Field, 0.34.2: meter L2 19.9 A while the car drew 11.3 A. Fed the raw
+    # reading, the charger's own balancer answered 0 A and stopped the car.
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from app import main
+
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.opts.meter_interval = 1
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.connected = True
+    client = svc.clients[0]
+    client.connected.set()
+    client.topics = object()
+    client.state.updated_at = time.time()
+    client.state.current = [11.3] * 3
+    client.state.history.extend([(900.0, [11.3] * 3), (990.0, [11.3] * 3)])
+    cid = client.id
+    svc.allocation[cid] = svc._published[cid] = 8
+    svc._last_control = 999.0
+    meters = []
+    client.publish_setpoint = lambda amps: None
+    client.publish_meter_data = lambda current, *_: meters.append(current)
+    clock = [1000.0]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+
+    class Done(Exception):
+        pass
+
+    async def tick(_):
+        if clock[0] == 1001:
+            raise Done
+        for eid, value in zip(svc.opts.current_entities, [11.7, 19.9, 12.9]):
+            svc.hass.values[eid] = value
+            svc.hass.raw[eid] = str(value)
+            svc.hass.updated_at[eid] = clock[0]
+        clock[0] += 1
+
+    loop = SimpleNamespace(time=lambda: clock[0])
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
+    try:
+        asyncio.run(svc.control_loop())
+    except Done:
+        pass
+    assert svc.allocation[cid] == 7
+    assert meters == [[0.4, 8.6, 1.6]], "house load, so the charger cannot answer 0 A"
+
+
 def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch)
     svc.opts.main_fuse = 16

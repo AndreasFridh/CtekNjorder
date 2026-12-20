@@ -88,7 +88,16 @@ ramp) already contained it on all three phases, while the 10 s lag
 assumption placed the ramp after the sample. The ramp was counted as house
 load, room fell below 6 A and the add-on paused - every time the car reached
 its allowance. The meter's lag is therefore not fixed at 10 s; it varies
-within a report period. Since 0.31.1 a rise shared by every loaded phase,
+within a report period. Field capture under 0.34.2 (2026-12-20): with Nanogrid Air enabled in the
+CTEK app, the charger's own balancer answered a meter reading of
+11.7/19.9/12.9 A - which included its own car at 11.3 A - with `0`, and
+**obeyed it within about a second**: the car dropped from 11.3 to 8.2 A and
+then to 0.3 A, before our counter (sent 5 s later) arrived. It does not
+subtract its own car from the meter data. Repeated stops ended in State 8 and
+an error in the CTEK app. Since 0.35.0 a charger we let charge is fed the
+house load (meter minus every car) instead of the raw reading.
+
+Since 0.31.1 a rise shared by every loaded phase,
 up to what the car drew in that window, may keep an existing offer.
 
 **`ctek/client/{CB}/sma/adapterinfo`** and **`ctek/nga/{CB}/adapterinfo`** — retained

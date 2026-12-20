@@ -64,6 +64,12 @@ _LOG = logging.getLogger("ctek")
 # hide to one step.
 RAMP_STEP = 2
 
+# Charger `State` values as observed in the field (see PROTOCOL.md).
+STATE_LABELS = {
+    0: "no car", 2: "charging/waking", 3: "plugged in, waiting",
+    4: "paused by car", 8: "plugged in after long pause",
+}
+
 DEFAULT_VOLTAGE = 230.0
 TICK = 1.0
 
@@ -445,11 +451,15 @@ class Service:
             if permitted != self.permitted:
                 self.activity.add("Charge-enable gate", "Charging permitted" if permitted else "Blocked: 0 A")
             self.permitted = permitted
+            names = {c.id: c.name for c in bound}
             for cid, offer in allocation.per_charger.items():
                 previous = self.allocation.get(cid, 0)
                 if offer != previous:
                     self._alloc_changed_at[cid] = now
                     self._offer_changed_wall[cid] = wall
+                    self.activity.add(names.get(cid, cid), self._explain(
+                        previous, offer, allocation.reason, current, room,
+                        states.get(cid)))
             self.allocation = allocation.per_charger
             self.alloc_reason = allocation.reason
             self.last_decision = Decision(sum(self.allocation.values()), allocation.reason,
@@ -487,7 +497,8 @@ class Service:
                 if sp > 0 and self._published.get(client.id, 0) == 0 and current:
                     # Replace the artificial overload before asking the EVSE to resume.
                     voltage = self.house_voltage()
-                    client.publish_meter_data(current, voltage, *self.house_power(current, voltage))
+                    shown = self._meter_for_charger(current)
+                    client.publish_meter_data(shown, voltage, *self.house_power(shown, voltage))
                     meter_sent_on_resume.add(client.id)
                 client.publish_setpoint(sp)
                 self._published[client.id] = sp
@@ -517,7 +528,9 @@ class Service:
                         held_power = sum(c * v for c, v in zip(held, voltage)) / 1000.0
                         client.publish_meter_data(held, voltage, held_power, p_out)
                     else:
-                        client.publish_meter_data(current, voltage, p_in, p_out)
+                        shown = self._meter_for_charger(current)
+                        client.publish_meter_data(
+                            shown, voltage, *self.house_power(shown, voltage))
                 self._last_meter = now
 
             live_draw = [0.0] * 3
@@ -548,6 +561,37 @@ class Service:
                     sum(self.allocation.values()), per, self.alloc_reason,
                 )
 
+    def _meter_for_charger(self, current: list[float]) -> list[float]:
+        """
+        The reading to show a charger we are letting charge: house load only.
+
+        The charger's built-in balancer answers each reading with fuse minus
+        the busiest phase, and does not subtract its own car. Field, 0.34.2:
+        L2 read 19.9 A with the car drawing 11 A of it, the charger answered
+        0 A, obeyed it within a second - before our counter arrived - and the
+        car stopped and later errored out. Shown the house load alone it
+        answers our own figure, and a real overload still shows in it.
+        """
+        if self.last_baseline is None or len(self.last_baseline) != 3:
+            return current
+        return [round(b, 1) for b in self.last_baseline]
+
+    def _explain(self, previous: int, offer: int, reason: str,
+                 current: list[float] | None, room: list[float],
+                 state: dict | None) -> str:
+        """One readable line: what changed, and the numbers it was decided on."""
+        arrow = "▲" if offer > previous else "▼"
+        car = max(state["current"]) if state and state["current"] else 0.0
+        parts = [f"{arrow} {previous} → {offer} A ({reason})"]
+        if current:
+            parts.append("meter " + "/".join(f"{c:.1f}" for c in current))
+        if self.last_baseline:
+            parts.append("house " + "/".join(f"{b:.1f}" for b in self.last_baseline))
+        if room:
+            parts.append(f"room {min(room):.1f}")
+        parts.append(f"car {car:.1f}")
+        return " · ".join(parts)
+
     def _log_charger_changes(self, bound, states) -> None:
         """
         Log every change in what a charger reports about itself.
@@ -563,8 +607,9 @@ class Service:
                     drawn > self.demand.DRAWING_THRESHOLD)
             if seen != self._reported.get(client.id):
                 self._reported[client.id] = seen
-                self.activity.add(client.name, f"State={st['state']}, reported limit={st['max_allowed_current']} A, "
-                                  f"drawing {drawn:.1f} A; allocated {self.allocation.get(client.id, 0)} A")
+                self.activity.add(client.name, f"Charger: {STATE_LABELS.get(st['state'], 'state')} "
+                                  f"({st['state']}), drawing {drawn:.1f} A, "
+                                  f"offered {self.allocation.get(client.id, 0)} A")
                 _LOG.info(
                     "[%s] charger reports State=%s MaxAllowedCurrent=%s, "
                     "car drawing %.1fA (we command %sA)",

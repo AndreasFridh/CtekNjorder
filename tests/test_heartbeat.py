@@ -45,7 +45,7 @@ def test_activity_distinguishes_pause_echo_from_foreign_override(monkeypatch):
     client._heard_command(0)  # our broker echo, not a second request
     client._heard_command(16)
     assert [line.split("Garage: ")[1] for line in client.activity.lines()] == [
-        "Requesting 0 A", "Observed foreign setpoint: 16 A",
+        "Sent 0 A", "Observed foreign setpoint: 16 A",
         "Reasserting 0 A over foreign 16 A",
     ]
 
