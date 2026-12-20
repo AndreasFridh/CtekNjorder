@@ -386,6 +386,55 @@ def test_ramp_seen_early_by_the_meter_does_not_stop_the_car(tmp_path, monkeypatc
     assert sent[-1] == 0
 
 
+def test_offer_changes_only_when_a_new_meter_report_arrives(tmp_path, monkeypatch):
+    import asyncio
+    import time
+    from types import SimpleNamespace
+    from app import main
+
+    svc = service(tmp_path, monkeypatch)
+    svc.opts.main_fuse = 16
+    svc.opts.safety_margin = 0
+    svc.opts.current_entities = ["a", "b", "c"]
+    svc.hass.connected = True
+    client = svc.clients[0]
+    client.connected.set()
+    client.topics = object()
+    client.state.updated_at = time.time()
+    cid = client.id
+    svc.allocation[cid] = svc._published[cid] = 6
+    svc._resuming_since[cid] = 985.0   # start hold (10 s lag + 10 s period) ends at 1005
+    svc._last_control = 999.0
+    offers = []
+    client.publish_setpoint = lambda amps: None
+    client.publish_meter_data = lambda *_: None
+    clock = [1000.0]
+    monkeypatch.setattr(main, "time", SimpleNamespace(time=lambda: clock[0]))
+
+    class Done(Exception):
+        pass
+
+    async def tick(_):
+        offers.append(svc.allocation[cid])
+        if clock[0] == 1012:
+            raise Done
+        if clock[0] in (1000, 1010):    # one meter report every 10 s
+            for eid in svc.opts.current_entities:
+                svc.hass.values[eid] = 5.0
+                svc.hass.raw[eid] = "5.0"
+                svc.hass.updated_at[eid] = clock[0]
+        clock[0] += 1
+
+    loop = SimpleNamespace(time=lambda: clock[0])
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(sleep=tick, get_running_loop=lambda: loop))
+    try:
+        asyncio.run(svc.control_loop())
+    except Done:
+        pass
+    assert offers[1:11] == [6] * 10, "no raise between meter reports"
+    assert offers[-1] == 11
+
+
 def test_card_headroom_uses_latest_load(tmp_path, monkeypatch):
     svc = service(tmp_path, monkeypatch)
     svc.opts.main_fuse = 16

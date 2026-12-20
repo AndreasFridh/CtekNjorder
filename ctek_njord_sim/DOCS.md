@@ -273,7 +273,9 @@ unreachable.
 
 ## How it decides
 
-For each phase, once per second:
+Once per meter report (about every 10 s), for each phase. Between reports
+the house reading has not changed, so the offer is held; only the
+charge-enable switch or a meter problem changes it sooner.
 
 ```
 other_load = max(0, meter_current - EV_current_at_meter_sample)

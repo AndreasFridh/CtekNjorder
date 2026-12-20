@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.33.0
+
+- The offer is decided once per meter report instead of every second.
+  Between reports the house reading is unchanged, so recalculating only
+  reacted to the car's own ramp and made the offer jump (for example
+  11 → 7 → 11 A) within one 10 s period. The charge-enable switch and meter
+  problems still act immediately.
+
 ## 0.32.0
 
 - The charger is treated as symmetric: every allowance occupies all three

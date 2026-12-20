@@ -119,6 +119,8 @@ class Service:
         self._last_meter_report: float | None = None
         # House load from the last report no car ramp could have touched.
         self._settled_other: list[float] | None = None
+        # The meter report (and charger set) the current allocation was made on.
+        self._decided_report: tuple | None = None
         self._aggregate_ceiling = 0
         self._minimum = 6
         self.web = WebUI(self)
@@ -411,6 +413,21 @@ class Service:
                         and previous >= demand.min_current and target > previous):
                     allocation.per_charger[cid] = previous
                     allocation.reason = f"{previous} A while the car starts"
+            # Decide once per meter report. Between reports the house reading
+            # is unchanged, so recomputing only reacts to the car's own ramp -
+            # against a reading that does not yet contain it - and made the
+            # offer jump (11 -> 7 -> 11 A) inside one 10 s report period.
+            report = (tuple(max(self.hass.updated_at.get(e, 0.0),
+                                self.hass.confirmed_at.get(e, 0.0))
+                            for e in opts.current_entities),
+                      tuple(sorted(d.id for d in demands)))
+            if (permitted and problem is None and report == self._decided_report
+                    and set(self.allocation) == set(allocation.per_charger)):
+                allocation.per_charger = dict(self.allocation)
+                allocation.reason = self.alloc_reason
+            # A gate or meter problem is decided at once; the next good report
+            # starts fresh.
+            self._decided_report = report if permitted and problem is None else None
             self._aggregate_ceiling = sum(d.max_current for d in demands)
             self._minimum = min(d.min_current for d in demands)
             if not permitted:
